@@ -1,0 +1,19 @@
+{
+  "name": "Clip Hunter",
+  "short_name": "Clip Hunter",
+  "lang": "ru",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0e111a",
+  "theme_color": "#10131d",
+  "description": "Поиск русскоязычных Twitch-клипов для Shorts.",
+  "icons": [
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
