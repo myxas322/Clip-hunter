@@ -75,10 +75,11 @@ function formatDuration(value) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function getViralScore(clip, maxViews) {
+function getClipScoreBreakdown(clip, maxViews) {
   const views = Math.max(0, Number(clip.view_count) || 0);
   const duration = Math.max(0, Number(clip.duration) || 0);
 
+  // Это предварительная оценка по открытым метаданным Twitch, не анализ видео.
   const popularity = maxViews > 0
     ? 50 * Math.log1p(views) / Math.log1p(maxViews)
     : 0;
@@ -92,7 +93,6 @@ function getViralScore(clip, maxViews) {
   }
 
   let durationScore = 0;
-
   if (duration >= 15 && duration <= 60) {
     durationScore = 20;
   } else if (duration < 15) {
@@ -101,7 +101,20 @@ function getViralScore(clip, maxViews) {
     durationScore = 20 * ((120 - duration) / 60);
   }
 
-  return Math.round(Math.min(100, popularity + freshness + durationScore));
+  const popularityPoints = Math.round(popularity);
+  const freshnessPoints = Math.round(freshness);
+  const durationPoints = Math.round(durationScore);
+
+  return {
+    total: Math.min(100, popularityPoints + freshnessPoints + durationPoints),
+    popularity: popularityPoints,
+    freshness: freshnessPoints,
+    duration: durationPoints
+  };
+}
+
+function getViralScore(clip, maxViews) {
+  return getClipScoreBreakdown(clip, maxViews).total;
 }
 
 function getAllRawClips() {
@@ -144,10 +157,15 @@ function getClips() {
   }
 
   return clips
-    .map(clip => ({
-      ...clip,
-      viralScore: getViralScore(clip, maxViews)
-    }))
+    .map(clip => {
+      const scoreBreakdown = getClipScoreBreakdown(clip, maxViews);
+      return {
+        ...clip,
+        scoreBreakdown,
+        viralScore: scoreBreakdown.total,
+        videoAnalyzed: false
+      };
+    })
     .sort((a, b) => b.viralScore - a.viralScore);
 }
 
@@ -433,7 +451,7 @@ function render() {
             color:${scoreColor};
             font-weight:700;
             font-size:14px;">
-            🔥 ${score}/100 — рейтинг
+            📊 ${score}/100 — предварительный рейтинг
           </div>
 
           <h3>${escapeHTML(clip.title || "Без названия")}</h3>
@@ -446,6 +464,13 @@ function render() {
             <span>👁 ${formatViews(clip.view_count)}</span>
             <span>${escapeHTML(clip.category || clip.game_name || "")}</span>
             <span>${escapeHTML(clip.language || "язык не указан")}</span>
+          </div>
+
+          <div class="editor-hint" style="margin:0 0 12px;">
+            Популярность: ${clip.scoreBreakdown.popularity}/50 ·
+            Свежесть: ${clip.scoreBreakdown.freshness}/30 ·
+            Длительность: ${clip.scoreBreakdown.duration}/20
+            <br>🎞 Видео ещё не анализировалось — это оценка только по статистике Twitch.
           </div>
 
           ${clipUrl !== "#"
@@ -517,7 +542,7 @@ function render() {
     ${dailyData ? `
       ${tabs}
       <div style="margin:12px 0 18px;color:#9ca3af;font-size:13px;">
-        🔥 Клипы отсортированы по предварительному рейтингу.
+        📊 Сортировка по предварительному рейтингу: просмотры, свежесть и длительность. Само видео в этой подборке не анализируется.
       </div>
       <section style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:16px 0;">
         <button class="editor-action secondary" data-action="toggle-visible-selection">
@@ -542,9 +567,10 @@ function render() {
 
     <footer class="footer">
       Clip Hunter · Twitch<br>
-      Рейтинг предварительный и основан на статистике клипа.
-      Он не анализирует эмоции и содержание видео.
-      Язык указан Twitch и не гарантирует язык речи в самом клипе.
+      Рейтинг клипов предварительный: учитывает просмотры, свежесть и длительность.
+      Он не анализирует звук, кадры, эмоции или игровые события Twitch-клипов.
+      Реальный поиск всплесков звука и изменений изображения доступен для видеофайла,
+      который загружен в редактор Shorts.
       Права на повторную публикацию клипов необходимо проверять отдельно.
     </footer>
   `;
