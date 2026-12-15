@@ -491,7 +491,7 @@ function render() {
                 <button class="watch-button" type="button" data-action="toggle-twitch-player" data-clip-id="${escapeHTML(clip.id)}">${activeTwitchClipId === String(clip.id) ? "Закрыть плеер" : "▶ Смотреть здесь"}</button>
                 <a class="watch-button" href="${escapeHTML(clipUrl)}" target="_blank" rel="noopener noreferrer">Открыть на Twitch</a>
               </div>
-              <p class="editor-hint" style="margin-top:8px;">Плеер Twitch встроен в приложение. Доступа к звуку и кадрам из него у браузера нет, поэтому автоматический анализ видео здесь не выполняется.</p>`
+              <p class="editor-hint" style="margin-top:8px;">Чтобы найти хайлайты этого ролика, сохрани видеофайл, на использование которого у тебя есть права, и загрузи его в «Редактор Shorts» — анализ звука и кадров работает с загруженными видео.</p>`
             : `<span class="watch-button">Ссылка недоступна</span>`
           }
         </div>
@@ -1211,6 +1211,7 @@ if (app) {
       activeTwitchClipId = activeTwitchClipId === clipId ? "" : clipId;
       render();
     }
+
 
     if (action === "toggle-visible-selection") {
       const visibleIds = getClips().map(clip => String(clip.id)).filter(Boolean);
