@@ -596,7 +596,7 @@ function setExportProgress(value) {
   });
 
   const baseURL =
-  "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm";
+  "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd";
 
   const localWorkerURL =
     `${location.origin}/Clip-hunter/ffmpeg/worker.js`;
