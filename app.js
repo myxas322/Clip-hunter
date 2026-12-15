@@ -54,16 +54,6 @@ let ffmpegLogMessages = [];
 let isExporting = false;
 let isAnalyzingVideo = false;
 let highlightResults = [];
-let twitchCaptureStream = null;
-let twitchCaptureVideo = null;
-let twitchCaptureFrame = null;
-let twitchCaptureLastSample = 0;
-let twitchCaptureStartedAt = 0;
-let twitchCaptureClipId = "";
-let twitchCaptureSamples = [];
-let twitchCaptureLastPixels = null;
-let twitchCaptureStatus = "Захват ещё не включён.";
-let twitchCaptureResults = [];
 
 const app = document.querySelector("#app");
 
@@ -501,18 +491,7 @@ function render() {
                 <button class="watch-button" type="button" data-action="toggle-twitch-player" data-clip-id="${escapeHTML(clip.id)}">${activeTwitchClipId === String(clip.id) ? "Закрыть плеер" : "▶ Смотреть здесь"}</button>
                 <a class="watch-button" href="${escapeHTML(clipUrl)}" target="_blank" rel="noopener noreferrer">Открыть на Twitch</a>
               </div>
-              <section class="editor-panel" style="margin:12px 0;padding:12px;">
-                <strong>🔬 Анализ изображения плеера</strong>
-                <p class="editor-hint" style="margin:6px 0 10px;">Разреши захват этой вкладки — Clip-Hunter будет автоматически сравнивать кадры примерно раз в секунду. Звук не записывается.</p>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                  <button class="watch-button" type="button" data-action="start-twitch-analysis" data-clip-id="${escapeHTML(clip.id)}" ${twitchCaptureStream ? "disabled" : ""}>${twitchCaptureStream ? "Анализ изображения включён" : "▶ Включить автоанализ"}</button>
-                  <button class="watch-button" type="button" data-action="analyze-twitch-now" data-clip-id="${escapeHTML(clip.id)}" ${!twitchCaptureStream ? "disabled" : ""}>🔎 Анализировать сейчас</button>
-                  <button class="watch-button" type="button" data-action="stop-twitch-analysis" ${!twitchCaptureStream ? "disabled" : ""}>Остановить</button>
-                </div>
-                <div id="twitch-analysis-status" class="editor-hint" style="margin-top:8px;" aria-live="polite">${escapeHTML(twitchCaptureStatus)}</div>
-                <div id="twitch-analysis-results" class="editor-hint">${renderTwitchCaptureResults()}</div>
-                <p class="editor-hint">Это поиск резких визуальных изменений, а не распознавание игровых событий. Браузер попросит выбрать вкладку для захвата; выбери вкладку Clip-Hunter. На телефонах функция может быть недоступна.</p>
-              </section>`
+              <p class="editor-hint" style="margin-top:8px;">Чтобы найти хайлайты этого ролика, сохрани видеофайл, на использование которого у тебя есть права, и загрузи его в «Редактор Shorts» — анализ звука и кадров работает с загруженными видео.</p>`
             : `<span class="watch-button">Ссылка недоступна</span>`
           }
         </div>
@@ -614,163 +593,6 @@ function render() {
   `;
 
   updateVideoAppearance();
-}
-
-function renderTwitchCaptureResults() {
-  if (!twitchCaptureResults.length) return "";
-  return twitchCaptureResults.map((item, index) =>
-    '<div style="padding:6px 0;border-top:1px solid #30384a;">' +
-    '<strong>Момент ' + (index + 1) + '</strong> — примерно через ' +
-    Math.round(item.elapsed) + ' сек. после включения анализа · изменение кадра ' +
-    Math.round(item.change * 100) + '%</div>'
-  ).join("");
-}
-
-function setTwitchCaptureStatus(message) {
-  twitchCaptureStatus = message;
-  const node = document.querySelector("#twitch-analysis-status");
-  if (node) node.textContent = message;
-}
-
-function stopTwitchVisualCapture(message = "Анализ остановлен.") {
-  if (twitchCaptureFrame) cancelAnimationFrame(twitchCaptureFrame);
-  twitchCaptureFrame = null;
-  if (twitchCaptureStream) twitchCaptureStream.getTracks().forEach(track => track.stop());
-  twitchCaptureStream = null;
-  if (twitchCaptureVideo) {
-    twitchCaptureVideo.pause();
-    twitchCaptureVideo.srcObject = null;
-  }
-  twitchCaptureVideo = null;
-  twitchCaptureLastPixels = null;
-  setTwitchCaptureStatus(message);
-  const startButton = document.querySelector('[data-action="start-twitch-analysis"]');
-  const manualButton = document.querySelector('[data-action="analyze-twitch-now"]');
-  const stopButton = document.querySelector('[data-action="stop-twitch-analysis"]');
-  if (startButton) { startButton.disabled = false; startButton.textContent = "▶ Включить автоанализ"; }
-  if (manualButton) manualButton.disabled = true;
-  if (stopButton) stopButton.disabled = true;
-}
-
-async function startTwitchVisualCapture(clipId) {
-  if (twitchCaptureStream) return;
-  if (!navigator.mediaDevices?.getDisplayMedia) {
-    setTwitchCaptureStatus("Этот браузер не поддерживает захват вкладки. Попробуй Chrome или Edge на компьютере.");
-    return;
-  }
-  try {
-    const captureRequest = navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: 2, max: 5 } },
-      audio: false
-    });
-    twitchCaptureStream = await captureRequest;
-    twitchCaptureClipId = String(clipId || "");
-    twitchCaptureSamples = [];
-    twitchCaptureResults = [];
-    twitchCaptureLastPixels = null;
-    twitchCaptureLastSample = 0;
-    twitchCaptureStartedAt = performance.now();
-
-    twitchCaptureVideo = document.createElement("video");
-    twitchCaptureVideo.muted = true;
-    twitchCaptureVideo.playsInline = true;
-    twitchCaptureVideo.srcObject = twitchCaptureStream;
-    await twitchCaptureVideo.play();
-
-    twitchCaptureStream.getVideoTracks()[0]?.addEventListener("ended", () => {
-      stopTwitchVisualCapture("Захват вкладки завершён браузером.");
-    }, { once: true });
-
-    setTwitchCaptureStatus("Автоанализ работает. Выбери в окне разрешений вкладку Clip-Hunter.");
-    const startButton = document.querySelector('[data-action="start-twitch-analysis"]');
-    const manualButton = document.querySelector('[data-action="analyze-twitch-now"]');
-    const stopButton = document.querySelector('[data-action="stop-twitch-analysis"]');
-    if (startButton) { startButton.disabled = true; startButton.textContent = "Автоанализ включён"; }
-    if (manualButton) manualButton.disabled = false;
-    if (stopButton) stopButton.disabled = false;
-
-    const canvas = document.createElement("canvas");
-    canvas.width = 96;
-    canvas.height = 54;
-    const context = canvas.getContext("2d", { willReadFrequently: true });
-    const sampleFrame = now => {
-      if (!twitchCaptureStream || !twitchCaptureVideo || twitchCaptureVideo.readyState < 2) {
-        twitchCaptureFrame = requestAnimationFrame(sampleFrame);
-        return;
-      }
-      if (now - twitchCaptureLastSample >= 1000) {
-        twitchCaptureLastSample = now;
-        const player = document.querySelector(".twitch-player-wrap");
-        const rect = player?.getBoundingClientRect();
-        const scaleX = twitchCaptureVideo.videoWidth / Math.max(1, window.innerWidth);
-        const scaleY = twitchCaptureVideo.videoHeight / Math.max(1, window.innerHeight);
-        if (rect && rect.width > 20 && rect.height > 20) {
-          const sx = Math.max(0, rect.left * scaleX);
-          const sy = Math.max(0, rect.top * scaleY);
-          const sw = Math.min(twitchCaptureVideo.videoWidth - sx, rect.width * scaleX);
-          const sh = Math.min(twitchCaptureVideo.videoHeight - sy, rect.height * scaleY);
-          if (sw > 0 && sh > 0) {
-            try {
-              context.drawImage(twitchCaptureVideo, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-              const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-              if (twitchCaptureLastPixels) {
-                let difference = 0;
-                for (let i = 0; i < pixels.length; i += 4) {
-                  difference += (Math.abs(pixels[i] - twitchCaptureLastPixels[i]) +
-                    Math.abs(pixels[i + 1] - twitchCaptureLastPixels[i + 1]) +
-                    Math.abs(pixels[i + 2] - twitchCaptureLastPixels[i + 2])) / 3;
-                }
-                const change = difference / (canvas.width * canvas.height * 255);
-                twitchCaptureSamples.push({ elapsed: (now - twitchCaptureStartedAt) / 1000, change });
-                if (twitchCaptureSamples.length > 900) twitchCaptureSamples.shift();
-                if (twitchCaptureSamples.length % 20 === 0) {
-                  setTwitchCaptureStatus("Автоанализ идёт: просмотрено " + twitchCaptureSamples.length +
-                    " секунд изображения. Звук не записывается.");
-                  analyzeTwitchCaptureWindow(false);
-                }
-              }
-              twitchCaptureLastPixels = new Uint8ClampedArray(pixels);
-            } catch (error) {
-              setTwitchCaptureStatus("Не удалось прочитать изображение вкладки. Проверь, что выбрана вкладка Clip-Hunter.");
-            }
-          }
-        }
-      }
-      twitchCaptureFrame = requestAnimationFrame(sampleFrame);
-    };
-    twitchCaptureFrame = requestAnimationFrame(sampleFrame);
-  } catch (error) {
-    twitchCaptureStream = null;
-    const message = error?.name === "NotAllowedError"
-      ? "Захват не разрешён. Нажми кнопку и выбери вкладку Clip-Hunter."
-      : "Не удалось включить захват: " + (error.message || "ошибка браузера");
-    setTwitchCaptureStatus(message);
-  }
-}
-
-function analyzeTwitchCaptureWindow(manual = true) {
-  const cutoff = manual ? Math.max(0, (performance.now() - twitchCaptureStartedAt) / 1000 - 30) : 0;
-  const samples = twitchCaptureSamples.filter(item => item.elapsed >= cutoff);
-  if (samples.length < 3) {
-    if (manual) setTwitchCaptureStatus("Пока мало кадров для сравнения. Посмотри клип ещё несколько секунд.");
-    return;
-  }
-  const candidates = samples
-    .filter((item, index) => item.change >= 0.10 &&
-      item.change >= (samples[index - 1]?.change || 0) &&
-      item.change >= (samples[index + 1]?.change || 0))
-    .sort((a, b) => b.change - a.change)
-    .slice(0, 5)
-    .sort((a, b) => a.elapsed - b.elapsed);
-  twitchCaptureResults = candidates;
-  const results = document.querySelector("#twitch-analysis-results");
-  if (results) results.innerHTML = renderTwitchCaptureResults();
-  if (candidates.length) {
-    setTwitchCaptureStatus("Найдено визуальных всплесков: " + candidates.length +
-      (manual ? " за последние 30 секунд просмотра." : ". Идёт дальнейший поиск."));
-  } else if (manual) {
-    setTwitchCaptureStatus("За последние 30 секунд резких изменений не обнаружено. Продолжай просмотр.");
-  }
 }
 
 async function loadClips() {
@@ -1386,14 +1208,10 @@ if (app) {
 
     if (action === "toggle-twitch-player") {
       const clipId = String(actionButton.dataset.clipId || "");
-      if (twitchCaptureStream) stopTwitchVisualCapture("Плеер переключён; анализ остановлен.");
       activeTwitchClipId = activeTwitchClipId === clipId ? "" : clipId;
       render();
     }
 
-    if (action === "start-twitch-analysis") startTwitchVisualCapture(actionButton.dataset.clipId || "");
-    if (action === "analyze-twitch-now") analyzeTwitchCaptureWindow(true);
-    if (action === "stop-twitch-analysis") stopTwitchVisualCapture();
 
     if (action === "toggle-visible-selection") {
       const visibleIds = getClips().map(clip => String(clip.id)).filter(Boolean);
