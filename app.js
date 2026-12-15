@@ -13,6 +13,7 @@ let dailyData = null;
 let isLoading = false;
 let errorMessage = "";
 let selectedClipIds = new Set();
+let activeTwitchClipId = "";
 const CLIP_QUEUE_STORAGE_KEY = "clip-hunter-montage-queue-v1";
 let clipQueue = loadClipQueue();
 
@@ -430,16 +431,28 @@ function render() {
           <input type="checkbox" class="clip-select" data-clip-id="${escapeHTML(clip.id)}" ${selectedClipIds.has(String(clip.id)) ? "checked" : ""} style="width:18px;height:18px;accent-color:#7c5cff;">
           Выбрать клип
         </label>
-        <a class="thumbnail-link"
-           href="${escapeHTML(clipUrl)}"
-           target="_blank"
-           rel="noopener noreferrer">
-          ${thumbnail
-            ? `<img class="thumbnail" src="${escapeHTML(thumbnail)}" alt="${escapeHTML(clip.title)}" loading="lazy">`
-            : `<div class="message">Превью недоступно</div>`
-          }
-          <span class="duration">${formatDuration(clip.duration)}</span>
-        </a>
+        ${activeTwitchClipId === String(clip.id)
+          ? `<div class="twitch-player-wrap" style="position:relative;width:100%;aspect-ratio:16/9;background:#000;">
+              <iframe
+                src="https://clips.twitch.tv/embed?clip=${encodeURIComponent(String(clip.id))}&parent=${encodeURIComponent(location.hostname)}&autoplay=false"
+                title="Twitch clip: ${escapeHTML(clip.title || "Клип")}"
+                allow="autoplay; fullscreen"
+                allowfullscreen
+                loading="lazy"
+                style="position:absolute;inset:0;width:100%;height:100%;border:0;"
+              ></iframe>
+            </div>`
+          : `<a class="thumbnail-link"
+               href="${escapeHTML(clipUrl)}"
+               target="_blank"
+               rel="noopener noreferrer">
+              ${thumbnail
+                ? `<img class="thumbnail" src="${escapeHTML(thumbnail)}" alt="${escapeHTML(clip.title)}" loading="lazy">`
+                : `<div class="message">Превью недоступно</div>`
+              }
+              <span class="duration">${formatDuration(clip.duration)}</span>
+            </a>`
+        }
 
         <div class="clip-info">
           <div style="
@@ -474,7 +487,11 @@ function render() {
           </div>
 
           ${clipUrl !== "#"
-            ? `<a class="watch-button" href="${escapeHTML(clipUrl)}" target="_blank" rel="noopener noreferrer">Смотреть на Twitch</a>`
+            ? `<div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="watch-button" type="button" data-action="toggle-twitch-player" data-clip-id="${escapeHTML(clip.id)}">${activeTwitchClipId === String(clip.id) ? "Закрыть плеер" : "▶ Смотреть здесь"}</button>
+                <a class="watch-button" href="${escapeHTML(clipUrl)}" target="_blank" rel="noopener noreferrer">Открыть на Twitch</a>
+              </div>
+              <p class="editor-hint" style="margin-top:8px;">Плеер Twitch встроен в приложение. Доступа к звуку и кадрам из него у браузера нет, поэтому автоматический анализ видео здесь не выполняется.</p>`
             : `<span class="watch-button">Ссылка недоступна</span>`
           }
         </div>
@@ -1187,6 +1204,12 @@ if (app) {
 
     if (action === "refresh" || action === "search") {
       loadClips();
+    }
+
+    if (action === "toggle-twitch-player") {
+      const clipId = String(actionButton.dataset.clipId || "");
+      activeTwitchClipId = activeTwitchClipId === clipId ? "" : clipId;
+      render();
     }
 
     if (action === "toggle-visible-selection") {
