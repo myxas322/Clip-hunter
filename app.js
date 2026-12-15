@@ -174,14 +174,29 @@ function renderEditor() {
           Загрузи видео с телефона, чтобы подготовить вертикальный ролик.
         </p>
 
-        <label class="upload-button">
-          <span>＋ Выбрать видео</span>
-          <input
-            id="video-upload"
-            type="file"
-            accept="video/*,.mp4,.mov,.webm,.mkv"
-          >
-        </label>
+        <div class="upload-choices">
+          <label class="upload-button">
+            <span>＋ Выбрать из галереи</span>
+            <input
+              id="video-upload"
+              class="upload-input"
+              type="file"
+              accept="video/*"
+            >
+          </label>
+          <label class="upload-button secondary-upload">
+            <span>📁 Выбрать MP4 из файлов</span>
+            <input
+              id="video-file-upload"
+              class="upload-input"
+              type="file"
+              accept=".mp4,video/mp4,application/octet-stream"
+            >
+          </label>
+        </div>
+        <div id="upload-status" class="editor-hint" aria-live="polite">
+          Можно выбрать ролик из галереи или открыть MP4 через файловый менеджер.
+        </div>
 
         <div class="editor-hint">
           Выбирай видео, на повторную публикацию которого у тебя есть права.
@@ -580,7 +595,12 @@ function handleVideoUpload(file) {
     /\.(mp4|mov|webm|mkv|m4v)$/i.test(file.name);
 
   if (!validVideo) {
-    alert("Выбери видеофайл.");
+    alert("Выбери видеофайл MP4, MOV или WebM.");
+    return;
+  }
+
+  if (file.size === 0) {
+    alert("Выбранный файл пустой или не был передан браузеру. Попробуй выбрать его через «Файлы».");
     return;
   }
 
@@ -594,19 +614,29 @@ function handleVideoUpload(file) {
   videoZoom = 1;
   videoX = 50;
   videoY = 50;
+  highlightResults = [];
 
   render();
 
   const video = document.querySelector("#editor-video");
+  if (!video) return;
 
-  if (video) {
-    video.addEventListener("loadedmetadata", () => {
-      editorDuration = Number.isFinite(video.duration) ? video.duration : 0;
-      trimStart = 0;
-      trimEnd = editorDuration;
-      render();
-    }, { once: true });
-  }
+  video.preload = "metadata";
+  video.addEventListener("loadedmetadata", () => {
+    editorDuration = Number.isFinite(video.duration) ? video.duration : 0;
+    trimStart = 0;
+    trimEnd = editorDuration;
+    render();
+  }, { once: true });
+
+  video.addEventListener("error", () => {
+    const message = document.querySelector("#export-status");
+    if (message) {
+      message.textContent = "Браузер получил файл, но не смог открыть видео. Попробуй MP4 с кодеком H.264.";
+    }
+  }, { once: true });
+
+  video.load();
 }
 
 function renderHighlightResults() {
@@ -989,8 +1019,11 @@ if (app) {
       return;
     }
 
-    if (event.target.id === "video-upload") {
-      handleVideoUpload(event.target.files?.[0]);
+    if (event.target.id === "video-upload" || event.target.id === "video-file-upload") {
+      const file = event.target.files?.[0];
+      handleVideoUpload(file);
+      // Позволяет повторно выбрать тот же файл и не держит старый input selection.
+      event.target.value = "";
     }
 
     if (event.target.id === "trim-start") {
