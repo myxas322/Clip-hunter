@@ -12,6 +12,31 @@ let selectedCategory = "all";
 let dailyData = null;
 let isLoading = false;
 let errorMessage = "";
+let selectedClipIds = new Set();
+const CLIP_QUEUE_STORAGE_KEY = "clip-hunter-montage-queue-v1";
+let clipQueue = loadClipQueue();
+
+function loadClipQueue() {
+  try {
+    const saved = localStorage.getItem(CLIP_QUEUE_STORAGE_KEY);
+    const parsed = saved ? JSON.parse(saved) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter(clip => clip && clip.id && /^https:\/\/www\.twitch\.tv\//i.test(clip.url || ""))
+      : [];
+  } catch (error) {
+    console.warn("Не удалось прочитать очередь монтажа:", error);
+    return [];
+  }
+}
+
+function saveClipQueue() {
+  try {
+    localStorage.setItem(CLIP_QUEUE_STORAGE_KEY, JSON.stringify(clipQueue));
+  } catch (error) {
+    console.warn("Не удалось сохранить очередь монтажа:", error);
+    alert("Не удалось сохранить очередь. Возможно, в браузере закончилось место.");
+  }
+}
 
 let editorOpen = false;
 let editorUrl = "";
@@ -308,6 +333,12 @@ function updateVideoAppearance() {
   if (yLabel) yLabel.textContent = `${videoY}%`;
 }
 
+function renderClipQueue() {
+  if (!clipQueue.length) return "";
+  const items = clipQueue.map(clip => '<div class="clip-meta" style="padding:10px;border-bottom:1px solid #30384a;"><strong>' + escapeHTML(clip.title || "Без названия") + '</strong><p>' + escapeHTML(clip.broadcaster_name || "Неизвестный канал") + '</p><a class="watch-button" href="' + escapeHTML(clip.url) + '" target="_blank" rel="noopener noreferrer">Открыть на Twitch</a> <button class="editor-action secondary" data-action="remove-queue-item" data-clip-id="' + escapeHTML(clip.id) + '">Убрать</button></div>').join("");
+  return '<section class="editor-panel" style="margin:18px 0;"><h2>📋 Очередь для монтажа (' + clipQueue.length + ')</h2><p class="editor-description">Открой оригинал на Twitch, затем загрузи видеофайл в редактор Shorts, если у тебя есть право на его использование.</p>' + items + '<button class="editor-action secondary" data-action="clear-queue">Очистить очередь</button></section>';
+}
+
 function render() {
   if (!app) return;
 
@@ -331,6 +362,9 @@ function render() {
     </nav>
   `;
 
+  const selectedCount = selectedClipIds.size;
+  const allVisibleSelected = clips.length > 0 && clips.every(clip => selectedClipIds.has(String(clip.id)));
+
   const cards = clips.map(clip => {
     const clipUrl = /^https:\/\/www\.twitch\.tv\//i.test(clip.url || "")
       ? clip.url
@@ -349,6 +383,10 @@ function render() {
 
     return `
       <article class="clip-card">
+        <label style="display:flex;align-items:center;gap:8px;padding:10px 12px;color:#e5e7eb;font-size:14px;cursor:pointer;">
+          <input type="checkbox" class="clip-select" data-clip-id="${escapeHTML(clip.id)}" ${selectedClipIds.has(String(clip.id)) ? "checked" : ""} style="width:18px;height:18px;accent-color:#7c5cff;">
+          Выбрать клип
+        </label>
         <a class="thumbnail-link"
            href="${escapeHTML(clipUrl)}"
            target="_blank"
@@ -456,6 +494,15 @@ function render() {
       <div style="margin:12px 0 18px;color:#9ca3af;font-size:13px;">
         🔥 Клипы отсортированы по предварительному рейтингу.
       </div>
+      <section style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:16px 0;">
+        <button class="editor-action secondary" data-action="toggle-visible-selection">
+          ${allVisibleSelected ? "Снять выбор со всех" : "Выбрать все в категории"}
+        </button>
+        <button class="editor-action" data-action="queue-selected" ${selectedCount ? "" : "disabled"}>
+          ＋ В очередь монтажа (${selectedCount})
+        </button>
+      </section>
+      ${renderClipQueue()}
       <section class="clips-grid">
         ${clips.length ? cards : `<div class="message">В этой категории пока нет клипов.</div>`}
       </section>
@@ -823,6 +870,31 @@ if (app) {
       loadClips();
     }
 
+    if (action === "toggle-visible-selection") {
+      const visibleIds = getClips().map(clip => String(clip.id)).filter(Boolean);
+      const allSelected = visibleIds.length > 0 && visibleIds.every(id => selectedClipIds.has(id));
+      visibleIds.forEach(id => allSelected ? selectedClipIds.delete(id) : selectedClipIds.add(id));
+      render();
+    }
+
+    if (action === "queue-selected") {
+      const selectedClips = getAllRawClips().filter(clip => selectedClipIds.has(String(clip.id)));
+      const ids = new Set(clipQueue.map(clip => String(clip.id)));
+      selectedClips.forEach(clip => { const id = String(clip.id); if (!ids.has(id) && clip.url) { clipQueue.push(clip); ids.add(id); } });
+      saveClipQueue();
+      render();
+    }
+
+    if (action === "remove-queue-item") {
+      const id = String(actionButton.dataset.clipId || "");
+      clipQueue = clipQueue.filter(clip => String(clip.id) !== id);
+      saveClipQueue();
+      render();
+    }
+
+    if (action === "clear-queue") { clipQueue = []; saveClipQueue(); render(); }
+
+
     if (action === "toggle-editor") {
       editorOpen = !editorOpen;
       render();
@@ -863,6 +935,13 @@ if (app) {
   });
 
   app.addEventListener("change", event => {
+    if (event.target.matches(".clip-select")) {
+      const id = String(event.target.dataset.clipId || "");
+      if (id) event.target.checked ? selectedClipIds.add(id) : selectedClipIds.delete(id);
+      render();
+      return;
+    }
+
     if (event.target.id === "video-upload") {
       handleVideoUpload(event.target.files?.[0]);
     }
