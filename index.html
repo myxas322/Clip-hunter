@@ -5,7 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#10131d">
-  <meta name="description" content="Clip Hunter — подборка Twitch-клипов из Dota 2, CS2 и общения.">
+  <meta name="description" content="Clip Hunter — Twitch-клипы и редактор Shorts.">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <title>Clip Hunter</title>
@@ -31,7 +31,6 @@
     }
 
     button, a { font: inherit; }
-
     button { cursor: pointer; }
 
     .wrap {
@@ -62,15 +61,6 @@
       margin-top: 3px;
     }
 
-    .pill {
-      font-size: 11px;
-      color: #bbf7d0;
-      background: #123322;
-      padding: 7px 10px;
-      border-radius: 99px;
-      white-space: nowrap;
-    }
-
     .hero {
       padding: 23px;
       border-radius: 22px;
@@ -91,7 +81,7 @@
       line-height: 1.5;
     }
 
-    .primary {
+    .primary, .editor-open-button {
       width: 100%;
       border: 0;
       border-radius: 14px;
@@ -101,6 +91,12 @@
       font-weight: 800;
       font-size: 15px;
       margin-top: 18px;
+    }
+
+    .editor-open-button {
+      margin-top: 9px;
+      background: #24334a;
+      border: 1px solid #53627a;
     }
 
     .refresh {
@@ -281,6 +277,167 @@
       font-size: 11px;
       line-height: 1.6;
       margin-top: 25px;
+    }
+
+    /* Редактор Shorts */
+
+    .editor-panel {
+      margin: 22px 0;
+      padding: 18px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+    }
+
+    .editor-panel h2 {
+      margin: 0 0 8px;
+      font-size: 21px;
+    }
+
+    .editor-panel h3 {
+      font-size: 14px;
+      margin: 20px 0 12px;
+    }
+
+    .editor-description {
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+    }
+
+    .upload-button {
+      display: block;
+      margin-top: 18px;
+      padding: 16px;
+      text-align: center;
+      border: 1px dashed #8b5cf6;
+      background: #30234f;
+      border-radius: 13px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .upload-button input {
+      display: none;
+    }
+
+    .shorts-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+      gap: 20px;
+      align-items: start;
+      margin-top: 18px;
+    }
+
+    .shorts-frame {
+      width: 100%;
+      max-width: 300px;
+      margin: auto;
+      aspect-ratio: 9 / 16;
+      position: relative;
+      overflow: hidden;
+      border-radius: 15px;
+      background: #05070c;
+      border: 1px solid #46516a;
+    }
+
+    .shorts-frame video {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
+      object-position: 50% 50%;
+      transform-origin: center;
+    }
+
+    .shorts-guide {
+      position: absolute;
+      top: 9px;
+      left: 9px;
+      padding: 5px 8px;
+      border-radius: 7px;
+      background: #0009;
+      font-size: 11px;
+      pointer-events: none;
+    }
+
+    .editor-controls {
+      min-width: 0;
+    }
+
+    .control-label {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 13px 0 7px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .control-label strong {
+      color: white;
+    }
+
+    .editor-controls input[type="range"] {
+      width: 100%;
+      accent-color: var(--purple);
+    }
+
+    .editor-duration {
+      margin-top: 12px;
+      padding: 11px;
+      background: #101725;
+      border-radius: 10px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.6;
+    }
+
+    .editor-duration strong {
+      color: var(--green);
+    }
+
+    .editor-actions {
+      display: grid;
+      gap: 9px;
+      margin-top: 18px;
+    }
+
+    .editor-action {
+      width: 100%;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid #6344a5;
+      background: #30234f;
+      color: white;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .editor-action.secondary {
+      background: #252a35;
+      border-color: var(--line);
+    }
+
+    .editor-hint {
+      margin-top: 15px;
+      padding: 12px;
+      background: #101725;
+      border-radius: 10px;
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.6;
+    }
+
+    @media (max-width: 600px) {
+      .shorts-layout {
+        grid-template-columns: 1fr;
+      }
+
+      .shorts-frame {
+        max-width: 230px;
+      }
     }
 
     @media (max-width: 420px) {
