@@ -24,6 +24,7 @@ let videoX = 50;
 let videoY = 50;
 
 let ffmpeg = null;
+let ffmpegLogMessages = [];
 let isExporting = false;
 
 const app = document.querySelector("#app");
