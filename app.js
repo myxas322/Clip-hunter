@@ -23,6 +23,9 @@ let videoZoom = 1;
 let videoX = 50;
 let videoY = 50;
 
+let ffmpeg = null;
+let isExporting = false;
+
 const app = document.querySelector("#app");
 
 function escapeHTML(value) {
@@ -41,9 +44,7 @@ function formatViews(value) {
 
 function formatDuration(value) {
   const seconds = Math.floor(Number(value) || 0);
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  return `${minutes}:${String(rest).padStart(2, "0")}`;
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 function getViralScore(clip, maxViews) {
@@ -58,10 +59,7 @@ function getViralScore(clip, maxViews) {
   const created = new Date(clip.created_at);
 
   if (!Number.isNaN(created.getTime())) {
-    const ageDays = Math.max(
-      0,
-      (Date.now() - created.getTime()) / 86400000
-    );
+    const ageDays = Math.max(0, (Date.now() - created.getTime()) / 86400000);
     freshness = 30 * Math.exp(-ageDays / 14);
   }
 
@@ -75,9 +73,7 @@ function getViralScore(clip, maxViews) {
     durationScore = 20 * ((120 - duration) / 60);
   }
 
-  return Math.round(
-    Math.min(100, popularity + freshness + durationScore)
-  );
+  return Math.round(Math.min(100, popularity + freshness + durationScore));
 }
 
 function getAllRawClips() {
@@ -92,9 +88,7 @@ function getAllRawClips() {
 function getMaxViews() {
   return Math.max(
     0,
-    ...getAllRawClips().map(clip =>
-      Number(clip.view_count) || 0
-    )
+    ...getAllRawClips().map(clip => Number(clip.view_count) || 0)
   );
 }
 
@@ -107,7 +101,6 @@ function getClips() {
   if (!dailyData) return [];
 
   const maxViews = getMaxViews();
-
   let clips;
 
   if (selectedCategory === "all") {
@@ -131,9 +124,7 @@ function getClips() {
 }
 
 function formatUpdated() {
-  if (!dailyData?.updated_at) {
-    return "Время обновления не указано";
-  }
+  if (!dailyData?.updated_at) return "Время обновления не указано";
 
   const date = new Date(dailyData.updated_at);
 
@@ -152,8 +143,7 @@ function renderEditor() {
       <section class="editor-panel">
         <h2>🎬 Редактор Shorts</h2>
         <p class="editor-description">
-          Загрузи видео MP4 с телефона, чтобы подготовить
-          вертикальный ролик для YouTube Shorts.
+          Загрузи видео с телефона, чтобы подготовить вертикальный ролик.
         </p>
 
         <label class="upload-button">
@@ -161,14 +151,12 @@ function renderEditor() {
           <input
             id="video-upload"
             type="file"
-            accept="video/mp4,video/webm,video/quicktime,video/*"
+            accept="video/*,.mp4,.mov,.webm,.mkv"
           >
         </label>
 
         <div class="editor-hint">
-          Поддерживаются видеофайлы, которые может открыть
-          браузер телефона. Для монтажа используй видео,
-          на повторную публикацию которого у тебя есть права.
+          Выбирай видео, на повторную публикацию которого у тебя есть права.
         </div>
       </section>
     `;
@@ -233,38 +221,19 @@ function renderEditor() {
             Масштаб:
             <strong id="zoom-value">${videoZoom.toFixed(1)}×</strong>
           </label>
-          <input
-            id="video-zoom"
-            type="range"
-            min="1"
-            max="3"
-            step="0.1"
-            value="${videoZoom}"
-          >
+          <input id="video-zoom" type="range" min="1" max="3" step="0.1" value="${videoZoom}">
 
           <label class="control-label">
             Положение по горизонтали:
             <strong id="x-value">${videoX}%</strong>
           </label>
-          <input
-            id="video-x"
-            type="range"
-            min="0"
-            max="100"
-            value="${videoX}"
-          >
+          <input id="video-x" type="range" min="0" max="100" value="${videoX}">
 
           <label class="control-label">
             Положение по вертикали:
             <strong id="y-value">${videoY}%</strong>
           </label>
-          <input
-            id="video-y"
-            type="range"
-            min="0"
-            max="100"
-            value="${videoY}"
-          >
+          <input id="video-y" type="range" min="0" max="100" value="${videoY}">
 
           <div class="editor-actions">
             <button class="editor-action" data-action="play-from-start">
@@ -275,14 +244,46 @@ function renderEditor() {
               ↺ Сбросить настройки
             </button>
 
-            <button class="editor-action secondary" data-action="remove-video">
+            <button
+              class="editor-action"
+              data-action="export-video"
+              ${isExporting ? "disabled" : ""}
+            >
+              ${isExporting ? "⏳ Обработка видео..." : "⬇ Сохранить MP4"}
+            </button>
+
+            <button
+              class="editor-action secondary"
+              data-action="remove-video"
+              ${isExporting ? "disabled" : ""}
+            >
               Удалить видео
             </button>
           </div>
 
+          <div id="export-status" class="editor-hint">
+            Готово к экспорту. Нажми «Сохранить MP4».
+          </div>
+
+          <div id="export-progress" style="
+            display:none;
+            height:9px;
+            margin-top:10px;
+            background:#30384a;
+            border-radius:10px;
+            overflow:hidden;
+          ">
+            <div id="export-progress-bar" style="
+              width:0%;
+              height:100%;
+              background:#4ade80;
+              transition:width .2s;
+            "></div>
+          </div>
+
           <div class="editor-hint">
-            Сейчас доступен предпросмотр и настройка фрагмента.
-            Экспорт готового MP4 подключим следующим этапом.
+            Экспорт создаёт вертикальное видео 1080 × 1920 в формате MP4.
+            Обработка происходит в браузере телефона.
           </div>
         </div>
       </div>
@@ -317,14 +318,12 @@ function render() {
   const tabs = `
     <div class="section-title">КАТЕГОРИИ КЛИПОВ</div>
     <nav class="tabs">
-      <button class="tab ${selectedCategory === "all" ? "active" : ""}"
-        data-category="all">
+      <button class="tab ${selectedCategory === "all" ? "active" : ""}" data-category="all">
         Все (${total})
       </button>
 
       ${Object.entries(categories).map(([key, config]) => `
-        <button class="tab ${selectedCategory === key ? "active" : ""}"
-          data-category="${key}">
+        <button class="tab ${selectedCategory === key ? "active" : ""}" data-category="${key}">
           ${config.title} (${counts[key] || 0}/${targets[key] ?? config.target})
         </button>
       `).join("")}
@@ -354,10 +353,7 @@ function render() {
            target="_blank"
            rel="noopener noreferrer">
           ${thumbnail
-            ? `<img class="thumbnail"
-                    src="${escapeHTML(thumbnail)}"
-                    alt="${escapeHTML(clip.title)}"
-                    loading="lazy">`
+            ? `<img class="thumbnail" src="${escapeHTML(thumbnail)}" alt="${escapeHTML(clip.title)}" loading="lazy">`
             : `<div class="message">Превью недоступно</div>`
           }
           <span class="duration">${formatDuration(clip.duration)}</span>
@@ -389,12 +385,7 @@ function render() {
           </div>
 
           ${clipUrl !== "#"
-            ? `<a class="watch-button"
-                 href="${escapeHTML(clipUrl)}"
-                 target="_blank"
-                 rel="noopener noreferrer">
-                 Смотреть на Twitch
-               </a>`
+            ? `<a class="watch-button" href="${escapeHTML(clipUrl)}" target="_blank" rel="noopener noreferrer">Смотреть на Twitch</a>`
             : `<span class="watch-button">Ссылка недоступна</span>`
           }
         </div>
@@ -409,8 +400,7 @@ function render() {
         <div class="sub">TWITCH CLIP DISCOVERY</div>
       </div>
 
-      <button class="refresh" data-action="refresh"
-        ${isLoading ? "disabled" : ""}>
+      <button class="refresh" data-action="refresh" ${isLoading ? "disabled" : ""}>
         ${isLoading ? "Загрузка..." : "↻ Обновить"}
       </button>
     </header>
@@ -422,8 +412,7 @@ function render() {
         Выбирай категорию и открывай клипы на Twitch.
       </p>
 
-      <button class="primary" data-action="search"
-        ${isLoading ? "disabled" : ""}>
+      <button class="primary" data-action="search" ${isLoading ? "disabled" : ""}>
         ${isLoading ? "ЗАГРУЖАЕМ КЛИПЫ..." : "⌕ НАЧАТЬ ПОИСК"}
       </button>
 
@@ -455,9 +444,7 @@ function render() {
       <div class="message error">
         <strong>Не удалось загрузить клипы</strong>
         <p>${escapeHTML(errorMessage)}</p>
-        <button class="refresh" data-action="refresh">
-          Попробовать снова
-        </button>
+        <button class="refresh" data-action="refresh">Попробовать снова</button>
       </div>
     ` : ""}
 
@@ -465,19 +452,11 @@ function render() {
 
     ${dailyData ? `
       ${tabs}
-
-      <div style="
-        margin:12px 0 18px;
-        color:#9ca3af;
-        font-size:13px;">
+      <div style="margin:12px 0 18px;color:#9ca3af;font-size:13px;">
         🔥 Клипы отсортированы по предварительному рейтингу.
       </div>
-
       <section class="clips-grid">
-        ${clips.length
-          ? cards
-          : `<div class="message">В этой категории пока нет клипов.</div>`
-        }
+        ${clips.length ? cards : `<div class="message">В этой категории пока нет клипов.</div>`}
       </section>
     ` : `
       <div class="message">
@@ -539,14 +518,15 @@ async function loadClips() {
 function handleVideoUpload(file) {
   if (!file) return;
 
-  if (!file.type.startsWith("video/")) {
+  const validVideo = file.type.startsWith("video/") ||
+    /\.(mp4|mov|webm|mkv|m4v)$/i.test(file.name);
+
+  if (!validVideo) {
     alert("Выбери видеофайл.");
     return;
   }
 
-  if (editorUrl) {
-    URL.revokeObjectURL(editorUrl);
-  }
+  if (editorUrl) URL.revokeObjectURL(editorUrl);
 
   editorFile = file;
   editorUrl = URL.createObjectURL(file);
@@ -563,14 +543,163 @@ function handleVideoUpload(file) {
 
   if (video) {
     video.addEventListener("loadedmetadata", () => {
-      editorDuration = Number.isFinite(video.duration)
-        ? video.duration
-        : 0;
-
+      editorDuration = Number.isFinite(video.duration) ? video.duration : 0;
       trimStart = 0;
       trimEnd = editorDuration;
       render();
     }, { once: true });
+  }
+}
+
+function setExportStatus(message) {
+  const status = document.querySelector("#export-status");
+  if (status) status.textContent = message;
+}
+
+function setExportProgress(value) {
+  const progress = document.querySelector("#export-progress");
+  const bar = document.querySelector("#export-progress-bar");
+
+  if (progress) progress.style.display = "block";
+  if (bar) bar.style.width = `${Math.max(0, Math.min(100, value))}%`;
+}
+
+async function getFFmpeg() {
+  if (ffmpeg) return ffmpeg;
+
+  setExportStatus("Загружаем движок обработки видео. При первом запуске это может занять время...");
+
+  const { FFmpeg } = await import(
+    "https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/index.js"
+  );
+
+  const { toBlobURL } = await import(
+    "https://cdn.jsdelivr.net/npm/@ffmpeg/util@0.12.1/dist/esm/index.js"
+  );
+
+  ffmpeg = new FFmpeg();
+
+  ffmpeg.on("progress", ({ progress }) => {
+    setExportProgress(Math.round(progress * 100));
+    setExportStatus(`Обрабатываем видео: ${Math.round(progress * 100)}%`);
+  });
+
+  const baseURL = "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd";
+
+  await ffmpeg.load({
+    coreURL: await toBlobURL(`${baseURL}/ffmpeg-core.js`, "text/javascript"),
+    wasmURL: await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, "application/wasm")
+  });
+
+  return ffmpeg;
+}
+
+async function exportVideo() {
+  if (!editorFile || isExporting) return;
+
+  const start = Math.max(0, Math.min(trimStart, editorDuration));
+  const end = Math.max(start, Math.min(trimEnd, editorDuration));
+  const duration = end - start;
+
+  if (duration < 0.2) {
+    alert("Выбери фрагмент длительностью хотя бы 0,2 секунды.");
+    return;
+  }
+
+  isExporting = true;
+  render();
+  setExportProgress(0);
+
+  let inputName = "";
+  let outputName = "clip-hunter-short.mp4";
+
+  try {
+    const engine = await getFFmpeg();
+
+    const extension = (editorFile.name.match(/\.([a-z0-9]+)$/i)?.[1] || "mp4")
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+
+    inputName = `input.${extension}`;
+
+    const safeName = editorFile.name
+      .replace(/\.[^.]+$/, "")
+      .replace(/[^a-zA-Z0-9а-яА-Я_-]/g, "_")
+      .slice(0, 40);
+
+    outputName = `${safeName || "short"}-short.mp4`;
+
+    setExportStatus("Читаем исходное видео...");
+
+    const fileData = new Uint8Array(await editorFile.arrayBuffer());
+    await engine.writeFile(inputName, fileData);
+
+    const scaleWidth = Math.round(1080 * videoZoom);
+    const scaleHeight = Math.round(1920 * videoZoom);
+
+    const filter =
+      `scale=${scaleWidth}:${scaleHeight}:force_original_aspect_ratio=increase,` +
+      `crop=1080:1920:(in_w-1080)*${videoX}/100:(in_h-1920)*${videoY}/100,` +
+      "setsar=1,fps=30";
+
+    setExportStatus("Начинаем обработку видео...");
+
+    await engine.exec([
+      "-ss", start.toFixed(2),
+      "-i", inputName,
+      "-t", duration.toFixed(2),
+      "-map", "0:v:0",
+      "-map", "0:a?",
+      "-vf", filter,
+      "-c:v", "libx264",
+      "-preset", "ultrafast",
+      "-crf", "23",
+      "-pix_fmt", "yuv420p",
+      "-c:a", "aac",
+      "-b:a", "128k",
+      "-movflags", "+faststart",
+      outputName
+    ]);
+
+    setExportStatus("Подготавливаем файл для сохранения...");
+
+    const outputData = await engine.readFile(outputName);
+    const blob = new Blob([outputData], { type: "video/mp4" });
+    const downloadUrl = URL.createObjectURL(blob);
+
+    const link = document.createElement("a");
+    link.href = downloadUrl;
+    link.download = outputName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    setTimeout(() => URL.revokeObjectURL(downloadUrl), 60000);
+
+    setExportProgress(100);
+    setExportStatus("Готово! MP4 подготовлен. Проверь папку «Загрузки» на телефоне.");
+  } catch (error) {
+    console.error("Ошибка экспорта:", error);
+    setExportStatus("Не удалось создать MP4: " + (error.message || "неизвестная ошибка"));
+  } finally {
+    if (ffmpeg && inputName) {
+      try { await ffmpeg.deleteFile(inputName); } catch (_) {}
+    }
+
+    if (ffmpeg && outputName) {
+      try { await ffmpeg.deleteFile(outputName); } catch (_) {}
+    }
+
+    isExporting = false;
+
+    const button = document.querySelector('[data-action="export-video"]');
+    if (button) {
+      button.disabled = false;
+      button.textContent = "⬇ Сохранить MP4";
+    }
+
+    const removeButton = document.querySelector('[data-action="remove-video"]');
+    if (removeButton) removeButton.disabled = false;
   }
 }
 
@@ -585,7 +714,6 @@ if (app) {
     }
 
     const actionButton = event.target.closest("[data-action]");
-
     if (!actionButton) return;
 
     const action = actionButton.dataset.action;
@@ -617,7 +745,11 @@ if (app) {
       render();
     }
 
-    if (action === "remove-video") {
+    if (action === "export-video") {
+      exportVideo();
+    }
+
+    if (action === "remove-video" && !isExporting) {
       if (editorUrl) URL.revokeObjectURL(editorUrl);
 
       editorUrl = "";
@@ -658,8 +790,6 @@ if (app) {
     if (event.target.id === "video-zoom") {
       videoZoom = value;
       updateVideoAppearance();
-      document.querySelector("#zoom-value").textContent =
-        `${videoZoom.toFixed(1)}×`;
     }
 
     if (event.target.id === "video-x") {
