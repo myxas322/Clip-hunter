@@ -563,11 +563,10 @@ function setExportProgress(value) {
   if (progress) progress.style.display = "block";
   if (bar) bar.style.width = `${Math.max(0, Math.min(100, value))}%`;
 }
-
 async function getFFmpeg() {
   if (ffmpeg) return ffmpeg;
 
-  setExportStatus("Загружаем движок обработки видео. При первом запуске это может занять время...");
+  setExportStatus("Загружаем движок обработки видео...");
 
   const { FFmpeg } = await import(
     "https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/index.js"
@@ -581,14 +580,27 @@ async function getFFmpeg() {
 
   ffmpeg.on("progress", ({ progress }) => {
     setExportProgress(Math.round(progress * 100));
-    setExportStatus(`Обрабатываем видео: ${Math.round(progress * 100)}%`);
+    setExportStatus(
+      `Обрабатываем видео: ${Math.round(progress * 100)}%`
+    );
   });
 
-  const baseURL = "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd";
+  const baseURL =
+    "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd";
+
+  const localWorkerURL =
+    `${location.origin}/Clip-hunter/ffmpeg/worker.js`;
 
   await ffmpeg.load({
-    coreURL: await toBlobURL(`${baseURL}/ffmpeg-core.js`, "text/javascript"),
-    wasmURL: await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, "application/wasm")
+    classWorkerURL: localWorkerURL,
+    coreURL: await toBlobURL(
+      `${baseURL}/ffmpeg-core.js`,
+      "text/javascript"
+    ),
+    wasmURL: await toBlobURL(
+      `${baseURL}/ffmpeg-core.wasm`,
+      "application/wasm"
+    )
   });
 
   return ffmpeg;
