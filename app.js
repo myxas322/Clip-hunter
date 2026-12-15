@@ -564,7 +564,7 @@ function setExportProgress(value) {
   if (progress) progress.style.display = "block";
   if (bar) bar.style.width = `${Math.max(0, Math.min(100, value))}%`;
 }
-async function getFFmpeg() {
+ async function getFFmpeg() {
   if (ffmpeg) return ffmpeg;
 
   setExportStatus("Загружаем движок обработки видео...");
@@ -577,13 +577,22 @@ async function getFFmpeg() {
     "https://cdn.jsdelivr.net/npm/@ffmpeg/util@0.12.1/dist/esm/index.js"
   );
 
-  ffmpeg = new FFmpeg();
+  const engine = new FFmpeg();
 
-  ffmpeg.on("progress", ({ progress }) => {
-    setExportProgress(Math.round(progress * 100));
-    setExportStatus(
-      `Обрабатываем видео: ${Math.round(progress * 100)}%`
-    );
+  engine.on("log", ({ message }) => {
+    console.log("[FFmpeg]", message);
+
+    ffmpegLogMessages.push(message);
+
+    if (ffmpegLogMessages.length > 80) {
+      ffmpegLogMessages.shift();
+    }
+  });
+
+  engine.on("progress", ({ progress }) => {
+    const percent = Math.round(progress * 100);
+    setExportProgress(percent);
+    setExportStatus(`Обрабатываем видео: ${percent}%`);
   });
 
   const baseURL =
@@ -592,20 +601,26 @@ async function getFFmpeg() {
   const localWorkerURL =
     `${location.origin}/Clip-hunter/ffmpeg/worker.js`;
 
-  await ffmpeg.load({
-    classWorkerURL: localWorkerURL,
-    coreURL: await toBlobURL(
-      `${baseURL}/ffmpeg-core.js`,
-      "text/javascript"
-    ),
-    wasmURL: await toBlobURL(
-      `${baseURL}/ffmpeg-core.wasm`,
-      "application/wasm"
-    )
-  });
+  try {
+    await engine.load({
+      classWorkerURL: localWorkerURL,
+      coreURL: await toBlobURL(
+        `${baseURL}/ffmpeg-core.js`,
+        "text/javascript"
+      ),
+      wasmURL: await toBlobURL(
+        `${baseURL}/ffmpeg-core.wasm`,
+        "application/wasm"
+      )
+    });
 
-  return ffmpeg;
-}
+    ffmpeg = engine;
+    return engine;
+  } catch (error) {
+    ffmpeg = null;
+    throw error;
+  }
+ }
 
 async function exportVideo() {
   if (!editorFile || isExporting) return;
