@@ -13,7 +13,30 @@ let dailyData = null;
 let isLoading = false;
 let errorMessage = "";
 let selectedClipIds = new Set();
-let clipQueue = [];
+const CLIP_QUEUE_STORAGE_KEY = "clip-hunter-montage-queue-v1";
+let clipQueue = loadClipQueue();
+
+function loadClipQueue() {
+  try {
+    const saved = localStorage.getItem(CLIP_QUEUE_STORAGE_KEY);
+    const parsed = saved ? JSON.parse(saved) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter(clip => clip && clip.id && /^https:\/\/www\.twitch\.tv\//i.test(clip.url || ""))
+      : [];
+  } catch (error) {
+    console.warn("Не удалось прочитать очередь монтажа:", error);
+    return [];
+  }
+}
+
+function saveClipQueue() {
+  try {
+    localStorage.setItem(CLIP_QUEUE_STORAGE_KEY, JSON.stringify(clipQueue));
+  } catch (error) {
+    console.warn("Не удалось сохранить очередь монтажа:", error);
+    alert("Не удалось сохранить очередь. Возможно, в браузере закончилось место.");
+  }
+}
 
 let editorOpen = false;
 let editorUrl = "";
@@ -858,16 +881,18 @@ if (app) {
       const selectedClips = getAllRawClips().filter(clip => selectedClipIds.has(String(clip.id)));
       const ids = new Set(clipQueue.map(clip => String(clip.id)));
       selectedClips.forEach(clip => { if (!ids.has(String(clip.id)) && clip.url) clipQueue.push(clip); });
+      saveClipQueue();
       render();
     }
 
     if (action === "remove-queue-item") {
       const id = String(actionButton.dataset.clipId || "");
       clipQueue = clipQueue.filter(clip => String(clip.id) !== id);
+      saveClipQueue();
       render();
     }
 
-    if (action === "clear-queue") { clipQueue = []; render(); }
+    if (action === "clear-queue") { clipQueue = []; saveClipQueue(); render(); }
 
 
     if (action === "toggle-editor") {
