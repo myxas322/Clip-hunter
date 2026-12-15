@@ -19,6 +19,8 @@ const categories = {
 
 let selectedCategory = "all";
 let dailyData = null;
+let isLoading = false;
+let errorMessage = "";
 
 const app = document.querySelector("#app");
 
@@ -37,170 +39,216 @@ function formatViews(value) {
 }
 
 function formatDuration(value) {
-  const seconds = Math.floor(value || 0);
+  const seconds = Math.floor(Number(value) || 0);
   const minutes = Math.floor(seconds / 60);
   const rest = seconds % 60;
 
   return `${minutes}:${String(rest).padStart(2, "0")}`;
 }
 
+function getCategoryClips(key) {
+  const list = dailyData?.categories?.[key];
+  return Array.isArray(list) ? list : [];
+}
+
 function getClips() {
   if (!dailyData) return [];
 
   if (selectedCategory === "all") {
-    return dailyData.clips || [];
+    const all = Object.keys(categories).flatMap(key =>
+      getCategoryClips(key)
+    );
+
+    const unique = new Map();
+
+    all.forEach(clip => {
+      if (clip.id) unique.set(clip.id, clip);
+    });
+
+    return [...unique.values()].sort(
+      (a, b) => (b.view_count || 0) - (a.view_count || 0)
+    );
   }
 
-  return dailyData.categories?.[selectedCategory] || [];
+  return getCategoryClips(selectedCategory);
+}
+
+function formatUpdated() {
+  if (!dailyData?.updated_at) return "Время обновления не указано";
+
+  const date = new Date(dailyData.updated_at);
+
+  if (Number.isNaN(date.getTime())) return "Время обновления не указано";
+
+  return "Обновлено: " + date.toLocaleString("ru-RU");
 }
 
 function render() {
   if (!app) return;
 
-  if (!dailyData) {
-    app.innerHTML = `
-      <div class="loading">
-        <h2>Clip Hunter</h2>
-        <p>Загружаем клипы...</p>
-      </div>
-    `;
-    return;
-  }
-
+  const counts = dailyData?.counts || {};
+  const targets = dailyData?.targets || {};
   const clips = getClips();
-  const counts = dailyData.counts || {};
+  const total = dailyData?.total_count ?? clips.length;
 
   const tabs = `
-    <div class="category-tabs">
-      <button data-category="all"
-        class="${selectedCategory === "all" ? "active" : ""}">
-        Все (${dailyData.total_count || 0})
+    <div class="section-title">КАТЕГОРИИ КЛИПОВ</div>
+
+    <nav class="tabs">
+      <button class="tab ${selectedCategory === "all" ? "active" : ""}"
+        data-category="all">
+        Все (${total})
       </button>
 
       ${Object.entries(categories).map(([key, config]) => `
-        <button data-category="${key}"
-          class="${selectedCategory === key ? "active" : ""}">
-          ${config.title} (${counts[key] || 0}/${config.target})
+        <button class="tab ${selectedCategory === key ? "active" : ""}"
+          data-category="${key}">
+          ${config.title} (${counts[key] || 0}/${targets[key] ?? config.target})
         </button>
       `).join("")}
-    </div>
+    </nav>
   `;
 
-  const cards = clips.map(clip => `
-    <article class="clip-card">
-      <a href="${escapeHTML(clip.url)}"
-         target="_blank"
-         rel="noopener noreferrer"
-         class="thumbnail-link">
-        <img
-          class="thumbnail"
-          src="${escapeHTML(clip.thumbnail_url)}"
-          alt="${escapeHTML(clip.title)}"
-          loading="lazy"
-        >
-        <span class="duration">
-          ${formatDuration(clip.duration)}
-        </span>
-      </a>
+  const cards = clips.map(clip => {
+    const clipUrl = /^https:\/\/www\.twitch\.tv\//i.test(clip.url || "")
+      ? clip.url
+      : "#";
 
-      <div class="clip-info">
-        <h3>${escapeHTML(clip.title)}</h3>
+    const thumbnail = /^https:\/\//i.test(clip.thumbnail_url || "")
+      ? clip.thumbnail_url
+      : "";
 
-        <p class="streamer">
-          ${escapeHTML(clip.broadcaster_name)}
-        </p>
-
-        <div class="clip-meta">
-          <span>👁 ${formatViews(clip.view_count)}</span>
-          <span>${escapeHTML(clip.category || clip.game_name)}</span>
-        </div>
-
-        <a class="watch-button"
-           href="${escapeHTML(clip.url)}"
+    return `
+      <article class="clip-card">
+        <a class="thumbnail-link"
+           href="${escapeHTML(clipUrl)}"
            target="_blank"
            rel="noopener noreferrer">
-          Смотреть на Twitch
+          ${thumbnail
+            ? `<img class="thumbnail"
+                    src="${escapeHTML(thumbnail)}"
+                    alt="${escapeHTML(clip.title)}"
+                    loading="lazy">`
+            : `<div class="message">Превью недоступно</div>`
+          }
+          <span class="duration">${formatDuration(clip.duration)}</span>
         </a>
-      </div>
-    </article>
-  `).join("");
 
-  const updated = dailyData.updated_at
-    ? new Date(dailyData.updated_at).toLocaleString("ru-RU")
-    : "Неизвестно";
+        <div class="clip-info">
+          <h3>${escapeHTML(clip.title || "Без названия")}</h3>
+
+          <p class="streamer">
+            ${escapeHTML(clip.broadcaster_name || "Неизвестный канал")}
+          </p>
+
+          <div class="clip-meta">
+            <span>👁 ${formatViews(clip.view_count)}</span>
+            <span>${escapeHTML(clip.category || clip.game_name || "")}</span>
+            <span>${escapeHTML(clip.language || "язык не указан")}</span>
+          </div>
+
+          ${clipUrl !== "#"
+            ? `<a class="watch-button"
+                 href="${escapeHTML(clipUrl)}"
+                 target="_blank"
+                 rel="noopener noreferrer">
+                 Смотреть на Twitch
+               </a>`
+            : `<span class="watch-button">Ссылка недоступна</span>`
+          }
+        </div>
+      </article>
+    `;
+  }).join("");
+
+  const targetTotal = Object.values(targets).length
+    ? Object.values(targets).reduce((sum, value) => sum + Number(value || 0), 0)
+    : 50;
 
   app.innerHTML = `
-    <header class="app-header">
+    <header class="header">
       <div>
-        <h1>🎯 Clip Hunter</h1>
-        <p>Лучшие русскоязычные клипы Twitch</p>
+        <div class="brand">◈ CLIP HUNTER</div>
+        <div class="sub">TWITCH CLIP DISCOVERY</div>
       </div>
 
-      <button id="refreshButton" class="refresh-button">
-        ↻ Обновить
+      <button class="refresh" data-action="refresh" ${isLoading ? "disabled" : ""}>
+        ${isLoading ? "Загрузка..." : "↻ Обновить"}
       </button>
     </header>
 
-    <section class="daily-summary">
-      <div class="summary-number">
-        ${dailyData.total_count || 0}
-        <small>/ 50 клипов</small>
-      </div>
+    <section class="hero">
+      <h1>Находи интересные моменты.</h1>
+      <p>
+        Подборка Twitch-клипов из Dota 2, CS2 и общения.
+        Выбирай категорию и открывай клипы на Twitch.
+      </p>
 
-      <div class="summary-details">
-        <strong>Ежедневная подборка</strong>
-        <p>
-          Dota 2: ${counts.dota2 || 0}/25 ·
-          Общение: ${counts.justchatting || 0}/15 ·
-          CS2: ${counts.cs2 || 0}/10
-        </p>
-        <small>Обновлено: ${updated}</small>
-      </div>
+      <button class="primary" data-action="search" ${isLoading ? "disabled" : ""}>
+        ${isLoading ? "ЗАГРУЖАЕМ КЛИПЫ..." : "⌕  НАЧАТЬ ПОИСК"}
+      </button>
     </section>
 
-    ${tabs}
-
-    <section class="clips-grid">
-      ${cards || `
-        <div class="empty-state">
-          <h3>Пока нет клипов</h3>
-          <p>В этой категории Twitch пока не нашёл русскоязычные клипы.</p>
+    ${dailyData ? `
+      <section class="summary">
+        <div class="summary-number">
+          ${total}
+          <small>клипов найдено</small>
         </div>
-      `}
-    </section>
 
-    <footer class="app-footer">
-      Clip Hunter · Только клипы с языком ru
+        <div class="summary-details">
+          <strong>Ежедневная подборка</strong>
+          <p>
+            Dota 2: ${counts.dota2 || 0}/${targets.dota2 ?? 25} ·
+            Общение: ${counts.justchatting || 0}/${targets.justchatting ?? 15} ·
+            CS2: ${counts.cs2 || 0}/${targets.cs2 ?? 10}
+          </p>
+          <small>${formatUpdated()}</small>
+        </div>
+      </section>
+    ` : ""}
+
+    ${errorMessage ? `
+      <div class="message error">
+        <strong>Не удалось загрузить клипы</strong>
+        <p>${escapeHTML(errorMessage)}</p>
+        <button class="refresh" data-action="refresh">Попробовать снова</button>
+      </div>
+    ` : ""}
+
+    ${dailyData ? `
+      ${tabs}
+
+      <section class="clips-grid">
+        ${clips.length
+          ? cards
+          : `<div class="message">
+               В этой категории пока нет клипов.
+             </div>`
+        }
+      </section>
+    ` : `
+      <div class="message">
+        ${isLoading
+          ? "Связываемся с Twitch и получаем подборку..."
+          : "Нажми «Начать поиск», чтобы загрузить клипы."}
+      </div>
+    `}
+
+    <footer class="footer">
+      Clip Hunter · Twitch<br>
+      Язык указан Twitch и не гарантирует язык речи в самом клипе.
+      Права на повторную публикацию клипов необходимо проверять отдельно.
     </footer>
   `;
-
-  app.querySelectorAll("[data-category]").forEach(button => {
-    button.addEventListener("click", () => {
-      selectedCategory = button.dataset.category;
-      render();
-    });
-  });
-
-  document.querySelector("#refreshButton")
-    ?.addEventListener("click", loadClips);
 }
 
 async function loadClips() {
-  if (!app) return;
+  if (isLoading) return;
 
-  const refreshButton = document.querySelector("#refreshButton");
-
-  if (refreshButton) {
-    refreshButton.disabled = true;
-    refreshButton.textContent = "Загрузка...";
-  } else {
-    app.innerHTML = `
-      <div class="loading">
-        <h2>Clip Hunter</h2>
-        <p>Получаем ежедневную подборку...</p>
-      </div>
-    `;
-  }
+  isLoading = true;
+  errorMessage = "";
+  render();
 
   try {
     const response = await fetch(API_ENDPOINT, {
@@ -214,25 +262,40 @@ async function loadClips() {
 
     const data = await response.json();
 
-    if (data.status !== "ok") {
-      throw new Error(data.message || "Не удалось получить клипы");
+    if (data.status === "error" || data.error) {
+      throw new Error(data.message || data.error);
+    }
+
+    if (!data.categories || typeof data.categories !== "object") {
+      throw new Error("Ответ API не содержит категории клипов.");
     }
 
     dailyData = data;
-    render();
-
   } catch (error) {
-    app.innerHTML = `
-      <div class="error-state">
-        <h2>Не удалось загрузить клипы</h2>
-        <p>${escapeHTML(error.message)}</p>
-        <button id="retryButton">Попробовать снова</button>
-      </div>
-    `;
-
-    document.querySelector("#retryButton")
-      ?.addEventListener("click", loadClips);
+    errorMessage = error.message || "Неизвестная ошибка";
+  } finally {
+    isLoading = false;
+    render();
   }
 }
 
+if (app) {
+  app.addEventListener("click", event => {
+    const categoryButton = event.target.closest("[data-category]");
+
+    if (categoryButton) {
+      selectedCategory = categoryButton.dataset.category;
+      render();
+      return;
+    }
+
+    const actionButton = event.target.closest("[data-action]");
+
+    if (actionButton) {
+      loadClips();
+    }
+  });
+}
+
+render();
 loadClips();
