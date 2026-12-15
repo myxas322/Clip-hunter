@@ -13,6 +13,7 @@ let dailyData = null;
 let isLoading = false;
 let errorMessage = "";
 let selectedClipIds = new Set();
+let clipQueue = [];
 
 let editorOpen = false;
 let editorUrl = "";
@@ -309,6 +310,12 @@ function updateVideoAppearance() {
   if (yLabel) yLabel.textContent = `${videoY}%`;
 }
 
+function renderClipQueue() {
+  if (!clipQueue.length) return "";
+  const items = clipQueue.map(clip => '<div class="clip-meta" style="padding:10px;border-bottom:1px solid #30384a;"><strong>' + escapeHTML(clip.title || "Без названия") + '</strong><p>' + escapeHTML(clip.broadcaster_name || "Неизвестный канал") + '</p><a class="watch-button" href="' + escapeHTML(clip.url) + '" target="_blank" rel="noopener noreferrer">Открыть на Twitch</a> <button class="editor-action secondary" data-action="remove-queue-item" data-clip-id="' + escapeHTML(clip.id) + '">Убрать</button></div>').join("");
+  return '<section class="editor-panel" style="margin:18px 0;"><h2>📋 Очередь для монтажа (' + clipQueue.length + ')</h2><p class="editor-description">Открой оригинал на Twitch, затем загрузи видеофайл в редактор Shorts, если у тебя есть право на его использование.</p>' + items + '<button class="editor-action secondary" data-action="clear-queue">Очистить очередь</button></section>';
+}
+
 function render() {
   if (!app) return;
 
@@ -468,10 +475,11 @@ function render() {
         <button class="editor-action secondary" data-action="toggle-visible-selection">
           ${allVisibleSelected ? "Снять выбор со всех" : "Выбрать все в категории"}
         </button>
-        <button class="editor-action" data-action="download-selected" ${selectedCount ? "" : "disabled"}>
-          ⬇ Скачать выбранные (${selectedCount})
+        <button class="editor-action" data-action="queue-selected" ${selectedCount ? "" : "disabled"}>
+          ＋ В очередь монтажа (${selectedCount})
         </button>
       </section>
+      ${renderClipQueue()}
       <section class="clips-grid">
         ${clips.length ? cards : `<div class="message">В этой категории пока нет клипов.</div>`}
       </section>
@@ -846,9 +854,21 @@ if (app) {
       render();
     }
 
-    if (action === "download-selected") {
-      alert("Выбрано клипов: " + selectedClipIds.size + ". Прямая загрузка чужих клипов пока недоступна через официальный Twitch API. Для неё требуется разрешённый Twitch способ получения файла; ссылки на оригиналы доступны на карточках.");
+    if (action === "queue-selected") {
+      const selectedClips = getAllRawClips().filter(clip => selectedClipIds.has(String(clip.id)));
+      const ids = new Set(clipQueue.map(clip => String(clip.id)));
+      selectedClips.forEach(clip => { if (!ids.has(String(clip.id)) && clip.url) clipQueue.push(clip); });
+      render();
     }
+
+    if (action === "remove-queue-item") {
+      const id = String(actionButton.dataset.clipId || "");
+      clipQueue = clipQueue.filter(clip => String(clip.id) !== id);
+      render();
+    }
+
+    if (action === "clear-queue") { clipQueue = []; render(); }
+
 
     if (action === "toggle-editor") {
       editorOpen = !editorOpen;
