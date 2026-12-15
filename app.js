@@ -880,7 +880,7 @@ if (app) {
     if (action === "queue-selected") {
       const selectedClips = getAllRawClips().filter(clip => selectedClipIds.has(String(clip.id)));
       const ids = new Set(clipQueue.map(clip => String(clip.id)));
-      selectedClips.forEach(clip => { if (!ids.has(String(clip.id)) && clip.url) clipQueue.push(clip); });
+      selectedClips.forEach(clip => { const id = String(clip.id); if (!ids.has(id) && clip.url) { clipQueue.push(clip); ids.add(id); } });
       saveClipQueue();
       render();
     }
