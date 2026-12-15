@@ -635,6 +635,8 @@ async function exportVideo() {
   }
 
   isExporting = true;
+  ffmpegLogMessages = [];
+
   render();
   setExportProgress(0);
 
@@ -644,7 +646,9 @@ async function exportVideo() {
   try {
     const engine = await getFFmpeg();
 
-    const extension = (editorFile.name.match(/\.([a-z0-9]+)$/i)?.[1] || "mp4")
+    const extension = (
+      editorFile.name.match(/\.([a-z0-9]+)$/i)?.[1] || "mp4"
+    )
       .toLowerCase()
       .replace(/[^a-z0-9]/g, "");
 
@@ -659,7 +663,10 @@ async function exportVideo() {
 
     setExportStatus("Читаем исходное видео...");
 
-    const fileData = new Uint8Array(await editorFile.arrayBuffer());
+    const fileData = new Uint8Array(
+      await editorFile.arrayBuffer()
+    );
+
     await engine.writeFile(inputName, fileData);
 
     const scaleWidth = Math.round(1080 * videoZoom);
@@ -672,7 +679,12 @@ async function exportVideo() {
 
     setExportStatus("Начинаем обработку видео...");
 
-    await engine.exec([
+    try {
+      await engine.deleteFile(outputName);
+    } catch (_) {}
+
+    const exitCode = await engine.exec([
+      "-y",
       "-ss", start.toFixed(2),
       "-i", inputName,
       "-t", duration.toFixed(2),
@@ -689,10 +701,28 @@ async function exportVideo() {
       outputName
     ]);
 
+    if (exitCode !== 0) {
+      throw new Error(
+        `FFmpeg завершил обработку с кодом ${exitCode}.\n` +
+        ffmpegLogMessages.slice(-15).join("\n")
+      );
+    }
+
     setExportStatus("Подготавливаем файл для сохранения...");
 
     const outputData = await engine.readFile(outputName);
-    const blob = new Blob([outputData], { type: "video/mp4" });
+
+    if (!outputData || outputData.length === 0) {
+      throw new Error(
+        "FFmpeg создал пустой файл.\n" +
+        ffmpegLogMessages.slice(-15).join("\n")
+      );
+    }
+
+    const blob = new Blob([outputData], {
+      type: "video/mp4"
+    });
+
     const downloadUrl = URL.createObjectURL(blob);
 
     const link = document.createElement("a");
@@ -702,43 +732,79 @@ async function exportVideo() {
     link.click();
     link.remove();
 
-    setTimeout(() => URL.revokeObjectURL(downloadUrl), 60000);
+    setTimeout(() => {
+      URL.revokeObjectURL(downloadUrl);
+    }, 60000);
 
     setExportProgress(100);
-    setExportStatus("Готово! MP4 подготовлен. Проверь папку «Загрузки» на телефоне.");
+    setExportStatus(
+      "Готово! MP4 подготовлен. Проверь папку «Загрузки» на телефоне."
+    );
+
   } catch (error) {
-  console.error("Ошибка экспорта:", error);
+    console.error("Ошибка экспорта:", error);
 
-  const details = [
-    error?.name || "Ошибка",
-    error?.message || "Нет описания ошибки",
-    error?.stack || ""
-  ].filter(Boolean).join("\n");
+    let details = "";
 
-  setExportStatus("Ошибка экспорта:\n" + details);
-  alert("Ошибка экспорта:\n" + details);
-}finally {
+    if (error instanceof Error) {
+      details = `${error.name}: ${error.message}`;
+    } else if (typeof error === "string") {
+      details = error;
+    } else {
+      try {
+        details = JSON.stringify(error);
+      } catch (_) {
+        details = String(error);
+      }
+    }
+
+    if (!details || details === "{}") {
+      details = "Неизвестная ошибка.\n" +
+        ffmpegLogMessages.slice(-20).join("\n");
+    }
+
+    const logs = ffmpegLogMessages.slice(-20).join("\n");
+
+    if (logs && !details.includes(logs)) {
+      details += "\n\nСообщения FFmpeg:\n" + logs;
+    }
+
+    setExportStatus("Ошибка экспорта:\n" + details);
+    alert("Ошибка экспорта:\n" + details);
+
+  } finally {
     if (ffmpeg && inputName) {
-      try { await ffmpeg.deleteFile(inputName); } catch (_) {}
+      try {
+        await ffmpeg.deleteFile(inputName);
+      } catch (_) {}
     }
 
     if (ffmpeg && outputName) {
-      try { await ffmpeg.deleteFile(outputName); } catch (_) {}
+      try {
+        await ffmpeg.deleteFile(outputName);
+      } catch (_) {}
     }
 
     isExporting = false;
 
-    const button = document.querySelector('[data-action="export-video"]');
+    const button = document.querySelector(
+      '[data-action="export-video"]'
+    );
+
     if (button) {
       button.disabled = false;
       button.textContent = "⬇ Сохранить MP4";
     }
 
-    const removeButton = document.querySelector('[data-action="remove-video"]');
-    if (removeButton) removeButton.disabled = false;
+    const removeButton = document.querySelector(
+      '[data-action="remove-video"]'
+    );
+
+    if (removeButton) {
+      removeButton.disabled = false;
+    }
   }
 }
-
 if (app) {
   app.addEventListener("click", event => {
     const categoryButton = event.target.closest("[data-category]");
