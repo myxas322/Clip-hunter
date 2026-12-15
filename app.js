@@ -51,6 +51,8 @@ let videoY = 50;
 let ffmpeg = null;
 let ffmpegLogMessages = [];
 let isExporting = false;
+let isAnalyzingVideo = false;
+let highlightResults = [];
 
 const app = document.querySelector("#app");
 
@@ -313,6 +315,14 @@ function renderEditor() {
           </div>
         </div>
       </div>
+      <section class="highlight-panel">
+        <h3>✨ Поиск интересных моментов</h3>
+        <p class="editor-description">Ищем всплески громкости и резкие изменения изображения. Файл остаётся в браузере.</p>
+        <button class="editor-action" data-action="analyze-video" ${isAnalyzingVideo ? "disabled" : ""}>${isAnalyzingVideo ? "⏳ Анализируем..." : "🔎 Найти хайлайты"}</button>
+        <div id="analysis-status" class="editor-hint">Нажми кнопку, чтобы найти потенциально интересные эпизоды.</div>
+        <div id="analysis-results" class="highlight-results"></div>
+        <div class="editor-hint">Первая версия обнаруживает технические признаки активности, но пока не распознаёт смысл речи, эмоции или игровые события.</div>
+      </section>
     </section>
   `;
 }
@@ -599,6 +609,41 @@ function handleVideoUpload(file) {
   }
 }
 
+function renderHighlightResults() {
+ const root=document.querySelector('#analysis-results'); if(!root)return;
+ root.innerHTML=highlightResults.map((item,index)=>'<article class="highlight-item"><div class="highlight-heading"><strong>Момент '+(index+1)+' · '+item.score+'/100</strong><span>'+formatDuration(item.start)+' – '+formatDuration(item.end)+'</span></div><p>'+escapeHTML(item.reasons.join(' · '))+'</p><button class="editor-action secondary" data-action="jump-to-highlight" data-time="'+item.start+'">▶ Перейти к моменту</button></article>').join('');
+}
+async function analyzeUploadedVideo() {
+ if(!editorFile||isAnalyzingVideo)return;
+ if(editorFile.size>250*1024*1024){alert('Для первой версии выбери файл размером до 250 МБ.');return;}
+ isAnalyzingVideo=true;highlightResults=[];render();
+ const status=m=>{const n=document.querySelector('#analysis-status');if(n)n.textContent=m;};
+ const video=document.querySelector('#editor-video');if(!video){isAnalyzingVideo=false;render();return;}
+ const original=video.currentTime||0,duration=Math.min(editorDuration||video.duration||0,3600),events=[];let audioContext=null;
+ try {
+  status('Шаг 1/2: анализируем звуковую дорожку...');
+  try {
+   const AC=window.AudioContext||window.webkitAudioContext;
+   if(AC){audioContext=new AC();const audio=await audioContext.decodeAudioData((await editorFile.arrayBuffer()).slice(0));const vals=[];
+    for(let t=0;t<Math.min(audio.duration,duration);t+=1){let sum=0,count=0,from=Math.floor(t*audio.sampleRate),to=Math.min(audio.length,from+audio.sampleRate),stride=Math.max(1,Math.floor((to-from)/4000));
+     for(let ch=0;ch<audio.numberOfChannels;ch++){const data=audio.getChannelData(ch);for(let n=from;n<to;n+=stride){sum+=data[n]*data[n];count++;}}
+     vals.push({time:t,rms:count?Math.sqrt(sum/count):0});}
+    const sorted=vals.map(x=>x.rms).sort((a,b)=>a-b),median=sorted[Math.floor(sorted.length*.5)]||0,p85=sorted[Math.floor(sorted.length*.85)]||0,threshold=Math.max(.055,median*2.2,p85*.82);
+    vals.forEach((p,i)=>{if(p.rms>=threshold&&p.rms>.035&&(!vals[i-1]||p.rms>vals[i-1].rms*1.12)&&(!vals[i+1]||p.rms>=vals[i+1].rms*.88))events.push({time:p.time,type:'audio',strength:Math.min(1,p.rms/Math.max(threshold,.001))});});
+   }
+  } catch(e){console.warn('Анализ аудио недоступен',e);}
+  status('Шаг 2/2: ищем резкие изменения в кадре...');
+  const canvas=document.createElement('canvas');canvas.width=96;canvas.height=54;const ctx=canvas.getContext('2d',{willReadFrequently:true});let previous=null;const changes=[];
+  const seek=t=>new Promise((resolve,reject)=>{const clean=()=>{video.removeEventListener('seeked',done);video.removeEventListener('error',fail);},done=()=>{clean();resolve();},fail=()=>{clean();reject(new Error('Не удалось прочитать кадр'));};video.addEventListener('seeked',done,{once:true});video.addEventListener('error',fail,{once:true});video.currentTime=Math.min(t,Math.max(0,duration-.05));});
+  for(let t=.5;t<duration;t+=2){await seek(t);ctx.drawImage(video,0,0,96,54);const px=ctx.getImageData(0,0,96,54).data;if(previous){let diff=0;for(let p=0;p<px.length;p+=4)diff+=(Math.abs(px[p]-previous[p])+Math.abs(px[p+1]-previous[p+1])+Math.abs(px[p+2]-previous[p+2]))/3;changes.push({time:t,change:diff/(96*54*255)});}previous=px;if(Math.round(t)%20===0)status('Анализ кадров: '+Math.round(t/Math.max(duration,1)*100)+'%');}
+  const sorted=changes.map(x=>x.change).sort((a,b)=>a-b),limit=Math.max(.16,sorted[Math.floor(sorted.length*.88)]||0);
+  changes.forEach(p=>{if(p.change>=limit)events.push({time:p.time,type:'visual',strength:Math.min(1,p.change/Math.max(limit,.01))});});
+  const groups=[];events.sort((a,b)=>a.time-b.time).forEach(e=>{let g=groups.find(x=>Math.abs(x.time-e.time)<=8);if(!g){g={time:e.time,audio:false,visual:false,strength:0};groups.push(g);}if(e.type==='audio')g.audio=true;if(e.type==='visual')g.visual=true;g.strength=Math.max(g.strength,e.strength);g.time=Math.min(g.time,e.time);});
+  highlightResults=groups.map(g=>({start:Math.max(0,g.time-7),end:Math.min(duration,g.time+9),score:Math.min(99,Math.round(42+(g.audio?22:0)+(g.visual?18:0)+g.strength*12)),reasons:[g.audio?'🔊 всплеск звука':'',g.visual?'🎞 смена изображения':''].filter(Boolean)})).sort((a,b)=>b.score-a.score).slice(0,12).sort((a,b)=>a.start-b.start);
+  status(highlightResults.length?'Готово: найдено потенциальных моментов — '+highlightResults.length+'.':'Ярких всплесков не найдено. Проверь звук или попробуй другое видео.');
+ } catch(e){console.error(e);status('Не удалось завершить анализ: '+(e.message||'ошибка'));}
+ finally{try{video.pause();video.currentTime=original;}catch(_){}if(audioContext)try{await audioContext.close();}catch(_){}isAnalyzingVideo=false;render();renderHighlightResults();}
+}
 function setExportStatus(message) {
   const status = document.querySelector("#export-status");
   if (status) status.textContent = message;
@@ -921,6 +966,8 @@ if (app) {
     if (action === "export-video") {
       exportVideo();
     }
+    if (action === "analyze-video") analyzeUploadedVideo();
+    if (action === "jump-to-highlight") { const v=document.querySelector('#editor-video'); if(v){v.currentTime=Math.max(0,Number(actionButton.dataset.time)||0);v.play().catch(()=>{});} }
 
     if (action === "remove-video" && !isExporting) {
       if (editorUrl) URL.revokeObjectURL(editorUrl);
