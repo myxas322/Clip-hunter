@@ -13,6 +13,16 @@ let dailyData = null;
 let isLoading = false;
 let errorMessage = "";
 
+let editorOpen = false;
+let editorUrl = "";
+let editorFile = null;
+let editorDuration = 0;
+let trimStart = 0;
+let trimEnd = 0;
+let videoZoom = 1;
+let videoX = 50;
+let videoY = 50;
+
 const app = document.querySelector("#app");
 
 function escapeHTML(value) {
@@ -33,21 +43,17 @@ function formatDuration(value) {
   const seconds = Math.floor(Number(value) || 0);
   const minutes = Math.floor(seconds / 60);
   const rest = seconds % 60;
-
   return `${minutes}:${String(rest).padStart(2, "0")}`;
 }
 
-// Рассчитываем предварительный рейтинг вирусности.
 function getViralScore(clip, maxViews) {
   const views = Math.max(0, Number(clip.view_count) || 0);
   const duration = Math.max(0, Number(clip.duration) || 0);
 
-  // Популярность: максимум 50 баллов.
   const popularity = maxViews > 0
     ? 50 * Math.log1p(views) / Math.log1p(maxViews)
     : 0;
 
-  // Свежесть: максимум 30 баллов.
   let freshness = 0;
   const created = new Date(clip.created_at);
 
@@ -56,11 +62,9 @@ function getViralScore(clip, maxViews) {
       0,
       (Date.now() - created.getTime()) / 86400000
     );
-
     freshness = 30 * Math.exp(-ageDays / 14);
   }
 
-  // Продолжительность: максимум 20 баллов.
   let durationScore = 0;
 
   if (duration >= 15 && duration <= 60) {
@@ -140,6 +144,168 @@ function formatUpdated() {
   return "Обновлено: " + date.toLocaleString("ru-RU");
 }
 
+function renderEditor() {
+  if (!editorOpen) return "";
+
+  if (!editorUrl) {
+    return `
+      <section class="editor-panel">
+        <h2>🎬 Редактор Shorts</h2>
+        <p class="editor-description">
+          Загрузи видео MP4 с телефона, чтобы подготовить
+          вертикальный ролик для YouTube Shorts.
+        </p>
+
+        <label class="upload-button">
+          <span>＋ Выбрать видео</span>
+          <input
+            id="video-upload"
+            type="file"
+            accept="video/mp4,video/webm,video/quicktime,video/*"
+          >
+        </label>
+
+        <div class="editor-hint">
+          Поддерживаются видеофайлы, которые может открыть
+          браузер телефона. Для монтажа используй видео,
+          на повторную публикацию которого у тебя есть права.
+        </div>
+      </section>
+    `;
+  }
+
+  return `
+    <section class="editor-panel">
+      <h2>🎬 Редактор Shorts</h2>
+
+      <p class="editor-description">
+        ${escapeHTML(editorFile?.name || "Загруженное видео")}
+      </p>
+
+      <div class="shorts-layout">
+        <div class="shorts-frame">
+          <video
+            id="editor-video"
+            src="${editorUrl}"
+            playsinline
+            controls
+          ></video>
+          <div class="shorts-guide">9:16</div>
+        </div>
+
+        <div class="editor-controls">
+          <h3>Обрезка видео</h3>
+
+          <label class="control-label">
+            Начало фрагмента:
+            <strong id="start-value">${trimStart.toFixed(1)} сек.</strong>
+          </label>
+          <input
+            id="trim-start"
+            type="range"
+            min="0"
+            max="${Math.max(0.1, editorDuration)}"
+            step="0.1"
+            value="${trimStart}"
+          >
+
+          <label class="control-label">
+            Конец фрагмента:
+            <strong id="end-value">${trimEnd.toFixed(1)} сек.</strong>
+          </label>
+          <input
+            id="trim-end"
+            type="range"
+            min="0"
+            max="${Math.max(0.1, editorDuration)}"
+            step="0.1"
+            value="${trimEnd}"
+          >
+
+          <div class="editor-duration">
+            Длительность выбранного фрагмента:
+            <strong>${Math.max(0, trimEnd - trimStart).toFixed(1)} сек.</strong>
+          </div>
+
+          <h3>Настройка кадра</h3>
+
+          <label class="control-label">
+            Масштаб:
+            <strong id="zoom-value">${videoZoom.toFixed(1)}×</strong>
+          </label>
+          <input
+            id="video-zoom"
+            type="range"
+            min="1"
+            max="3"
+            step="0.1"
+            value="${videoZoom}"
+          >
+
+          <label class="control-label">
+            Положение по горизонтали:
+            <strong id="x-value">${videoX}%</strong>
+          </label>
+          <input
+            id="video-x"
+            type="range"
+            min="0"
+            max="100"
+            value="${videoX}"
+          >
+
+          <label class="control-label">
+            Положение по вертикали:
+            <strong id="y-value">${videoY}%</strong>
+          </label>
+          <input
+            id="video-y"
+            type="range"
+            min="0"
+            max="100"
+            value="${videoY}"
+          >
+
+          <div class="editor-actions">
+            <button class="editor-action" data-action="play-from-start">
+              ▶ С начала фрагмента
+            </button>
+
+            <button class="editor-action" data-action="reset-editor">
+              ↺ Сбросить настройки
+            </button>
+
+            <button class="editor-action secondary" data-action="remove-video">
+              Удалить видео
+            </button>
+          </div>
+
+          <div class="editor-hint">
+            Сейчас доступен предпросмотр и настройка фрагмента.
+            Экспорт готового MP4 подключим следующим этапом.
+          </div>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+function updateVideoAppearance() {
+  const video = document.querySelector("#editor-video");
+  if (!video) return;
+
+  video.style.objectPosition = `${videoX}% ${videoY}%`;
+  video.style.transform = `scale(${videoZoom})`;
+
+  const zoomLabel = document.querySelector("#zoom-value");
+  const xLabel = document.querySelector("#x-value");
+  const yLabel = document.querySelector("#y-value");
+
+  if (zoomLabel) zoomLabel.textContent = `${videoZoom.toFixed(1)}×`;
+  if (xLabel) xLabel.textContent = `${videoX}%`;
+  if (yLabel) yLabel.textContent = `${videoY}%`;
+}
+
 function render() {
   if (!app) return;
 
@@ -150,7 +316,6 @@ function render() {
 
   const tabs = `
     <div class="section-title">КАТЕГОРИИ КЛИПОВ</div>
-
     <nav class="tabs">
       <button class="tab ${selectedCategory === "all" ? "active" : ""}"
         data-category="all">
@@ -188,7 +353,6 @@ function render() {
            href="${escapeHTML(clipUrl)}"
            target="_blank"
            rel="noopener noreferrer">
-
           ${thumbnail
             ? `<img class="thumbnail"
                     src="${escapeHTML(thumbnail)}"
@@ -196,7 +360,6 @@ function render() {
                     loading="lazy">`
             : `<div class="message">Превью недоступно</div>`
           }
-
           <span class="duration">${formatDuration(clip.duration)}</span>
         </a>
 
@@ -239,12 +402,6 @@ function render() {
     `;
   }).join("");
 
-  const targetTotal = Object.values(targets).length
-    ? Object.values(targets).reduce(
-        (sum, value) => sum + Number(value || 0), 0
-      )
-    : 50;
-
   app.innerHTML = `
     <header class="header">
       <div>
@@ -267,7 +424,11 @@ function render() {
 
       <button class="primary" data-action="search"
         ${isLoading ? "disabled" : ""}>
-        ${isLoading ? "ЗАГРУЖАЕМ КЛИПЫ..." : "⌕  НАЧАТЬ ПОИСК"}
+        ${isLoading ? "ЗАГРУЖАЕМ КЛИПЫ..." : "⌕ НАЧАТЬ ПОИСК"}
+      </button>
+
+      <button class="editor-open-button" data-action="toggle-editor">
+        ${editorOpen ? "Закрыть редактор" : "🎬 Редактор Shorts"}
       </button>
     </section>
 
@@ -300,6 +461,8 @@ function render() {
       </div>
     ` : ""}
 
+    ${renderEditor()}
+
     ${dailyData ? `
       ${tabs}
 
@@ -313,9 +476,7 @@ function render() {
       <section class="clips-grid">
         ${clips.length
           ? cards
-          : `<div class="message">
-               В этой категории пока нет клипов.
-             </div>`
+          : `<div class="message">В этой категории пока нет клипов.</div>`
         }
       </section>
     ` : `
@@ -335,6 +496,8 @@ function render() {
       Права на повторную публикацию клипов необходимо проверять отдельно.
     </footer>
   `;
+
+  updateVideoAppearance();
 }
 
 async function loadClips() {
@@ -373,6 +536,44 @@ async function loadClips() {
   }
 }
 
+function handleVideoUpload(file) {
+  if (!file) return;
+
+  if (!file.type.startsWith("video/")) {
+    alert("Выбери видеофайл.");
+    return;
+  }
+
+  if (editorUrl) {
+    URL.revokeObjectURL(editorUrl);
+  }
+
+  editorFile = file;
+  editorUrl = URL.createObjectURL(file);
+  editorDuration = 0;
+  trimStart = 0;
+  trimEnd = 0;
+  videoZoom = 1;
+  videoX = 50;
+  videoY = 50;
+
+  render();
+
+  const video = document.querySelector("#editor-video");
+
+  if (video) {
+    video.addEventListener("loadedmetadata", () => {
+      editorDuration = Number.isFinite(video.duration)
+        ? video.duration
+        : 0;
+
+      trimStart = 0;
+      trimEnd = editorDuration;
+      render();
+    }, { once: true });
+  }
+}
+
 if (app) {
   app.addEventListener("click", event => {
     const categoryButton = event.target.closest("[data-category]");
@@ -385,8 +586,113 @@ if (app) {
 
     const actionButton = event.target.closest("[data-action]");
 
-    if (actionButton) {
+    if (!actionButton) return;
+
+    const action = actionButton.dataset.action;
+
+    if (action === "refresh" || action === "search") {
       loadClips();
+    }
+
+    if (action === "toggle-editor") {
+      editorOpen = !editorOpen;
+      render();
+    }
+
+    if (action === "play-from-start") {
+      const video = document.querySelector("#editor-video");
+
+      if (video) {
+        video.currentTime = trimStart;
+        video.play();
+      }
+    }
+
+    if (action === "reset-editor") {
+      trimStart = 0;
+      trimEnd = editorDuration;
+      videoZoom = 1;
+      videoX = 50;
+      videoY = 50;
+      render();
+    }
+
+    if (action === "remove-video") {
+      if (editorUrl) URL.revokeObjectURL(editorUrl);
+
+      editorUrl = "";
+      editorFile = null;
+      editorDuration = 0;
+      trimStart = 0;
+      trimEnd = 0;
+      render();
+    }
+  });
+
+  app.addEventListener("change", event => {
+    if (event.target.id === "video-upload") {
+      handleVideoUpload(event.target.files?.[0]);
+    }
+
+    if (event.target.id === "trim-start") {
+      trimStart = Math.min(
+        Number(event.target.value),
+        Math.max(0, trimEnd - 0.1)
+      );
+      render();
+    }
+
+    if (event.target.id === "trim-end") {
+      trimEnd = Math.max(
+        Number(event.target.value),
+        trimStart + 0.1
+      );
+      trimEnd = Math.min(trimEnd, editorDuration);
+      render();
+    }
+  });
+
+  app.addEventListener("input", event => {
+    const value = Number(event.target.value);
+
+    if (event.target.id === "video-zoom") {
+      videoZoom = value;
+      updateVideoAppearance();
+      document.querySelector("#zoom-value").textContent =
+        `${videoZoom.toFixed(1)}×`;
+    }
+
+    if (event.target.id === "video-x") {
+      videoX = value;
+      updateVideoAppearance();
+    }
+
+    if (event.target.id === "video-y") {
+      videoY = value;
+      updateVideoAppearance();
+    }
+
+    if (event.target.id === "trim-start") {
+      trimStart = Math.min(value, Math.max(0, trimEnd - 0.1));
+      const label = document.querySelector("#start-value");
+      if (label) label.textContent = `${trimStart.toFixed(1)} сек.`;
+    }
+
+    if (event.target.id === "trim-end") {
+      trimEnd = Math.max(value, trimStart + 0.1);
+      const label = document.querySelector("#end-value");
+      if (label) label.textContent = `${trimEnd.toFixed(1)} сек.`;
+    }
+  });
+
+  app.addEventListener("timeupdate", event => {
+    if (event.target.id !== "editor-video") return;
+
+    const video = event.target;
+
+    if (trimEnd > trimStart && video.currentTime >= trimEnd) {
+      video.pause();
+      video.currentTime = trimStart;
     }
   });
 }
