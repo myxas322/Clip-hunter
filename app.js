@@ -3,18 +3,9 @@ const API_ENDPOINT =
   "https://clip-hunter-api.myxas322.workers.dev/api/clips?category=all";
 
 const categories = {
-  dota2: {
-    title: "Dota 2",
-    target: 25
-  },
-  justchatting: {
-    title: "Общение",
-    target: 15
-  },
-  cs2: {
-    title: "CS2",
-    target: 10
-  }
+  dota2: { title: "Dota 2", target: 25 },
+  justchatting: { title: "Общение", target: 15 },
+  cs2: { title: "CS2", target: 10 }
 };
 
 let selectedCategory = "all";
@@ -46,6 +37,63 @@ function formatDuration(value) {
   return `${minutes}:${String(rest).padStart(2, "0")}`;
 }
 
+// Рассчитываем предварительный рейтинг вирусности.
+function getViralScore(clip, maxViews) {
+  const views = Math.max(0, Number(clip.view_count) || 0);
+  const duration = Math.max(0, Number(clip.duration) || 0);
+
+  // Популярность: максимум 50 баллов.
+  const popularity = maxViews > 0
+    ? 50 * Math.log1p(views) / Math.log1p(maxViews)
+    : 0;
+
+  // Свежесть: максимум 30 баллов.
+  let freshness = 0;
+  const created = new Date(clip.created_at);
+
+  if (!Number.isNaN(created.getTime())) {
+    const ageDays = Math.max(
+      0,
+      (Date.now() - created.getTime()) / 86400000
+    );
+
+    freshness = 30 * Math.exp(-ageDays / 14);
+  }
+
+  // Продолжительность: максимум 20 баллов.
+  let durationScore = 0;
+
+  if (duration >= 15 && duration <= 60) {
+    durationScore = 20;
+  } else if (duration < 15) {
+    durationScore = 20 * (duration / 15);
+  } else if (duration <= 120) {
+    durationScore = 20 * ((120 - duration) / 60);
+  }
+
+  return Math.round(
+    Math.min(100, popularity + freshness + durationScore)
+  );
+}
+
+function getAllRawClips() {
+  if (!dailyData) return [];
+
+  return Object.keys(categories).flatMap(key => {
+    const list = dailyData.categories?.[key];
+    return Array.isArray(list) ? list : [];
+  });
+}
+
+function getMaxViews() {
+  return Math.max(
+    0,
+    ...getAllRawClips().map(clip =>
+      Number(clip.view_count) || 0
+    )
+  );
+}
+
 function getCategoryClips(key) {
   const list = dailyData?.categories?.[key];
   return Array.isArray(list) ? list : [];
@@ -54,31 +102,40 @@ function getCategoryClips(key) {
 function getClips() {
   if (!dailyData) return [];
 
-  if (selectedCategory === "all") {
-    const all = Object.keys(categories).flatMap(key =>
-      getCategoryClips(key)
-    );
+  const maxViews = getMaxViews();
 
+  let clips;
+
+  if (selectedCategory === "all") {
     const unique = new Map();
 
-    all.forEach(clip => {
+    getAllRawClips().forEach(clip => {
       if (clip.id) unique.set(clip.id, clip);
     });
 
-    return [...unique.values()].sort(
-      (a, b) => (b.view_count || 0) - (a.view_count || 0)
-    );
+    clips = [...unique.values()];
+  } else {
+    clips = getCategoryClips(selectedCategory);
   }
 
-  return getCategoryClips(selectedCategory);
+  return clips
+    .map(clip => ({
+      ...clip,
+      viralScore: getViralScore(clip, maxViews)
+    }))
+    .sort((a, b) => b.viralScore - a.viralScore);
 }
 
 function formatUpdated() {
-  if (!dailyData?.updated_at) return "Время обновления не указано";
+  if (!dailyData?.updated_at) {
+    return "Время обновления не указано";
+  }
 
   const date = new Date(dailyData.updated_at);
 
-  if (Number.isNaN(date.getTime())) return "Время обновления не указано";
+  if (Number.isNaN(date.getTime())) {
+    return "Время обновления не указано";
+  }
 
   return "Обновлено: " + date.toLocaleString("ru-RU");
 }
@@ -118,12 +175,20 @@ function render() {
       ? clip.thumbnail_url
       : "";
 
+    const score = clip.viralScore;
+    const scoreColor = score >= 70
+      ? "#35d07f"
+      : score >= 40
+        ? "#f0b84b"
+        : "#9ca3af";
+
     return `
       <article class="clip-card">
         <a class="thumbnail-link"
            href="${escapeHTML(clipUrl)}"
            target="_blank"
            rel="noopener noreferrer">
+
           ${thumbnail
             ? `<img class="thumbnail"
                     src="${escapeHTML(thumbnail)}"
@@ -131,10 +196,23 @@ function render() {
                     loading="lazy">`
             : `<div class="message">Превью недоступно</div>`
           }
+
           <span class="duration">${formatDuration(clip.duration)}</span>
         </a>
 
         <div class="clip-info">
+          <div style="
+            display:inline-block;
+            margin-bottom:10px;
+            padding:6px 10px;
+            border-radius:8px;
+            background:#252a35;
+            color:${scoreColor};
+            font-weight:700;
+            font-size:14px;">
+            🔥 ${score}/100 — рейтинг
+          </div>
+
           <h3>${escapeHTML(clip.title || "Без названия")}</h3>
 
           <p class="streamer">
@@ -162,7 +240,9 @@ function render() {
   }).join("");
 
   const targetTotal = Object.values(targets).length
-    ? Object.values(targets).reduce((sum, value) => sum + Number(value || 0), 0)
+    ? Object.values(targets).reduce(
+        (sum, value) => sum + Number(value || 0), 0
+      )
     : 50;
 
   app.innerHTML = `
@@ -172,7 +252,8 @@ function render() {
         <div class="sub">TWITCH CLIP DISCOVERY</div>
       </div>
 
-      <button class="refresh" data-action="refresh" ${isLoading ? "disabled" : ""}>
+      <button class="refresh" data-action="refresh"
+        ${isLoading ? "disabled" : ""}>
         ${isLoading ? "Загрузка..." : "↻ Обновить"}
       </button>
     </header>
@@ -184,7 +265,8 @@ function render() {
         Выбирай категорию и открывай клипы на Twitch.
       </p>
 
-      <button class="primary" data-action="search" ${isLoading ? "disabled" : ""}>
+      <button class="primary" data-action="search"
+        ${isLoading ? "disabled" : ""}>
         ${isLoading ? "ЗАГРУЖАЕМ КЛИПЫ..." : "⌕  НАЧАТЬ ПОИСК"}
       </button>
     </section>
@@ -212,12 +294,21 @@ function render() {
       <div class="message error">
         <strong>Не удалось загрузить клипы</strong>
         <p>${escapeHTML(errorMessage)}</p>
-        <button class="refresh" data-action="refresh">Попробовать снова</button>
+        <button class="refresh" data-action="refresh">
+          Попробовать снова
+        </button>
       </div>
     ` : ""}
 
     ${dailyData ? `
       ${tabs}
+
+      <div style="
+        margin:12px 0 18px;
+        color:#9ca3af;
+        font-size:13px;">
+        🔥 Клипы отсортированы по предварительному рейтингу.
+      </div>
 
       <section class="clips-grid">
         ${clips.length
@@ -231,12 +322,15 @@ function render() {
       <div class="message">
         ${isLoading
           ? "Связываемся с Twitch и получаем подборку..."
-          : "Нажми «Начать поиск», чтобы загрузить клипы."}
+          : "Нажми «Начать поиск», чтобы загрузить клипы."
+        }
       </div>
     `}
 
     <footer class="footer">
       Clip Hunter · Twitch<br>
+      Рейтинг предварительный и основан на статистике клипа.
+      Он не анализирует эмоции и содержание видео.
       Язык указан Twitch и не гарантирует язык речи в самом клипе.
       Права на повторную публикацию клипов необходимо проверять отдельно.
     </footer>
