@@ -691,9 +691,17 @@ async function exportVideo() {
     setExportProgress(100);
     setExportStatus("Готово! MP4 подготовлен. Проверь папку «Загрузки» на телефоне.");
   } catch (error) {
-    console.error("Ошибка экспорта:", error);
-    setExportStatus("Не удалось создать MP4: " + (error.message || "неизвестная ошибка"));
-  } finally {
+  console.error("Ошибка экспорта:", error);
+
+  const details = [
+    error?.name || "Ошибка",
+    error?.message || "Нет описания ошибки",
+    error?.stack || ""
+  ].filter(Boolean).join("\n");
+
+  setExportStatus("Ошибка экспорта:\n" + details);
+  alert("Ошибка экспорта:\n" + details);
+}finally {
     if (ffmpeg && inputName) {
       try { await ffmpeg.deleteFile(inputName); } catch (_) {}
     }
