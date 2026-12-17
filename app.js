@@ -645,7 +645,7 @@ async function loadClips() {
   render();
 
   try {
-    const response = await fetch(API_ENDPOINT, {
+    const response = await fetch(`${API_ENDPOINT}&period=${selectedPeriod === "1d" ? "24h" : "7d"}`, {
       method: "GET",
       cache: "no-store"
     });
@@ -1348,7 +1348,7 @@ if (app) {
   app.addEventListener("change", event => {
     if (event.target.id === "clip-period") {
       selectedPeriod = event.target.value === "1d" ? "1d" : "7d";
-      render();
+      loadClips();
       return;
     }
 
