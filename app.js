@@ -14,6 +14,12 @@ let isLoading = false;
 let errorMessage = "";
 let selectedClipIds = new Set();
 let activeTwitchClipId = "";
+let selectedPeriod = "7d";
+let selectedSort = "popular";
+let onlyNewClips = false;
+let newClipIds = new Set();
+const SEEN_CLIPS_STORAGE_KEY = "clip-hunter-seen-clips-v1";
+
 const CLIP_QUEUE_STORAGE_KEY = "clip-hunter-montage-queue-v1";
 let clipQueue = loadClipQueue();
 
@@ -157,17 +163,34 @@ function getClips() {
     clips = getCategoryClips(selectedCategory);
   }
 
+  const now = Date.now();
+  const maxAge = selectedPeriod === "1d" ? 86400000 : 7 * 86400000;
+
   return clips
+    .filter(clip => {
+      const created = new Date(clip.created_at).getTime();
+      return Number.isFinite(created) && now - created <= maxAge && now - created >= -300000;
+    })
+    .filter(clip => !onlyNewClips || newClipIds.has(String(clip.id)))
     .map(clip => {
       const scoreBreakdown = getClipScoreBreakdown(clip, maxViews);
       return {
         ...clip,
         scoreBreakdown,
         viralScore: scoreBreakdown.total,
-        videoAnalyzed: false
+        videoAnalyzed: false,
+        isNew: newClipIds.has(String(clip.id))
       };
     })
-    .sort((a, b) => b.viralScore - a.viralScore);
+    .sort((a, b) => {
+      if (selectedSort === "newest") {
+        return new Date(b.created_at) - new Date(a.created_at);
+      }
+      if (selectedSort === "least") {
+        return (Number(a.view_count) || 0) - (Number(b.view_count) || 0);
+      }
+      return b.viralScore - a.viralScore;
+    });
 }
 
 function formatUpdated() {
@@ -557,6 +580,25 @@ function render() {
     ${renderEditor()}
 
     ${dailyData ? `
+      <section class="clip-filters" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0;">
+        <label class="editor-hint" style="margin:0;">Период:
+          <select id="clip-period" style="margin-left:6px;padding:8px;border-radius:8px;background:#252a35;color:#fff;border:1px solid #465066;">
+            <option value="1d" ${selectedPeriod === "1d" ? "selected" : ""}>За 24 часа</option>
+            <option value="7d" ${selectedPeriod === "7d" ? "selected" : ""}>За 7 дней</option>
+          </select>
+        </label>
+        <label class="editor-hint" style="margin:0;">Сортировка:
+          <select id="clip-sort" style="margin-left:6px;padding:8px;border-radius:8px;background:#252a35;color:#fff;border:1px solid #465066;">
+            <option value="popular" ${selectedSort === "popular" ? "selected" : ""}>По рейтингу</option>
+            <option value="newest" ${selectedSort === "newest" ? "selected" : ""}>Сначала новые</option>
+            <option value="least" ${selectedSort === "least" ? "selected" : ""}>Меньше просмотров</option>
+          </select>
+        </label>
+        <label class="editor-hint" style="display:flex;align-items:center;gap:6px;margin:0;">
+          <input id="only-new-clips" type="checkbox" ${onlyNewClips ? "checked" : ""} style="width:17px;height:17px;">
+          Только новые (${newClipIds.size})
+        </label>
+      </section>
       ${tabs}
       <div style="margin:12px 0 18px;color:#9ca3af;font-size:13px;">
         📊 Сортировка по предварительному рейтингу: просмотры, свежесть и длительность. Само видео в этой подборке не анализируется.
@@ -603,7 +645,7 @@ async function loadClips() {
   render();
 
   try {
-    const response = await fetch(API_ENDPOINT, {
+    const response = await fetch(`${API_ENDPOINT}&period=${selectedPeriod === "1d" ? "24h" : "7d"}`, {
       method: "GET",
       cache: "no-store"
     });
@@ -621,6 +663,31 @@ async function loadClips() {
     if (!data.categories || typeof data.categories !== "object") {
       throw new Error("Ответ API не содержит категории клипов.");
     }
+
+    const incomingIds = new Set(
+      Object.values(data.categories)
+        .flatMap(list => Array.isArray(list) ? list : [])
+        .map(clip => String(clip.id || ""))
+        .filter(Boolean)
+    );
+    let previouslySeen = [];
+    try {
+      previouslySeen = JSON.parse(localStorage.getItem(SEEN_CLIPS_STORAGE_KEY) || "[]");
+      if (!Array.isArray(previouslySeen)) previouslySeen = [];
+    } catch (_) {
+      previouslySeen = [];
+    }
+
+    // Первый запуск создаёт базовый список. Новыми считаются клипы,
+    // появившиеся в последующих обновлениях.
+    newClipIds = previouslySeen.length
+      ? new Set([...incomingIds].filter(id => !previouslySeen.includes(id)))
+      : new Set();
+
+    const allSeen = new Set([...previouslySeen, ...incomingIds]);
+    try {
+      localStorage.setItem(SEEN_CLIPS_STORAGE_KEY, JSON.stringify([...allSeen].slice(-1500)));
+    } catch (_) {}
 
     dailyData = data;
   } catch (error) {
@@ -1279,6 +1346,24 @@ if (app) {
   });
 
   app.addEventListener("change", event => {
+    if (event.target.id === "clip-period") {
+      selectedPeriod = event.target.value === "1d" ? "1d" : "7d";
+      loadClips();
+      return;
+    }
+
+    if (event.target.id === "clip-sort") {
+      selectedSort = ["newest", "least"].includes(event.target.value) ? event.target.value : "popular";
+      render();
+      return;
+    }
+
+    if (event.target.id === "only-new-clips") {
+      onlyNewClips = event.target.checked;
+      render();
+      return;
+    }
+
     if (event.target.matches(".clip-select")) {
       const id = String(event.target.dataset.clipId || "");
       if (id) event.target.checked ? selectedClipIds.add(id) : selectedClipIds.delete(id);
